@@ -14,6 +14,7 @@ export const LEVEL_MEANING: Record<PermissionKey, Partial<Record<PermissionLevel
   attendance: { none: "can't take attendance", edit: "can take and fix attendance", full: "can take attendance and charge drop-ins" },
   classes:    { none: "can't see classes", view: "can see the class list", edit: "can edit classes", full: "can create, edit and delete classes" },
   events:     { none: "can't see events or purchase options", view: "can see events and purchase options", edit: "can edit events and purchase options", full: "can create, edit and delete events and purchase options" },
+  store:      { none: "can't see products or the store", view: "can see products, inventory and product bookings", edit: "can add and edit products, change stock, sell, and take product bookings", full: "can add, edit, remove and turn off products, and refund product bookings (refunds also need Billing management)" },
   schedule:   { none: "can't see the staff schedule", view: "can see the staff schedule", edit: "can assign classes and edit everyone's availability" },
   messages:   { none: "can't use messaging", view: "can read messages", send: "can message members", full: "can message members and post announcements" },
   documents:  { none: "can't see documents", view: "can see waivers and forms", edit: "can edit waivers and forms", full: "can create, edit and delete documents" },

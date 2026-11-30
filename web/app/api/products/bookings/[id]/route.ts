@@ -3,7 +3,7 @@ import { z } from "zod";
 import { formatZodError } from "@/lib/zodErrors";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { requirePermissionLive } from "@/lib/apiGuard";
+import { requireStoreAccess } from "@/lib/apiGuard";
 import { staffBookingAction } from "@/lib/productBookingServer";
 
 const schema = z.discriminatedUnion("action", [
@@ -19,12 +19,14 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   const { id } = await context.params;
   const session = await getServerSession(authOptions);
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const denied = await requirePermissionLive(session, "events", "edit");
+  const denied = await requireStoreAccess(session, "booking_manage");
   if (denied) return denied;
   try {
     const act = schema.parse(await req.json());
+    // A refund puts card money back on the family's card: Store & products full
+    // AND Billing management full (requireStoreAccess "refund").
     if ((act.action === "decline" || act.action === "cancel") && act.refund) {
-      const money = await requirePermissionLive(session, "finances", "edit");
+      const money = await requireStoreAccess(session, "refund");
       if (money) return money;
     }
     const res = await staffBookingAction({ clubId: session.user.clubId, bookingId: id, actorUserId: session.user.id ?? null, act });

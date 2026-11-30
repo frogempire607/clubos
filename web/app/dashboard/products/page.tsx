@@ -8,6 +8,8 @@ import { useRouter } from "next/navigation";
 import ProductEditor from "@/components/products/ProductEditor";
 import ProductCard, { deriveCard } from "@/components/products/ProductCard";
 import SellModal from "@/components/products/SellModal";
+import { useStoreAccess } from "@/components/products/useStoreAccess";
+import { STORE_ACCESS_NOTE } from "@/lib/storePermissions";
 
 type Category = "GEAR" | "APPAREL" | "FACILITY" | "SERVICE" | "OTHER";
 import type { ProductType } from "@/lib/productSettings";
@@ -44,6 +46,11 @@ export default function ProductsPage() {
   const [filter, setFilter] = useState<"all" | "gear" | "bookable" | "attention" | "inactive">("all");
   const [query, setQuery] = useState("");
   const router = useRouter();
+  // Store & products: hide what this person can't do instead of letting them
+  // fill a form the server refuses on Save.
+  const store = useStoreAccess();
+  const canCreate = store.can("create");
+  const canChangeAnything = canCreate || store.can("sell") || store.can("stock");
   // B10 slice 3 — bookings waiting on staff, per product (the cards' "n pending").
   const [pendingBy, setPendingBy] = useState<Record<string, number>>({});
   const [pendingTotal, setPendingTotal] = useState(0);
@@ -68,18 +75,23 @@ export default function ProductsPage() {
 
   useEffect(() => { load(); }, []);
 
+  const [actionErr, setActionErr] = useState("");
   async function handleDelete(id: string) {
     if (!(await confirmDialog("Remove this product?"))) return;
-    await fetch(`/api/products/${id}`, { method: "DELETE" });
+    setActionErr("");
+    const res = await fetch(`/api/products/${id}`, { method: "DELETE" });
+    if (!res.ok) setActionErr((await res.json().catch(() => ({}))).error || "Couldn't remove it.");
     load();
   }
 
   async function handleToggleActive(p: Product) {
-    await fetch(`/api/products/${p.id}`, {
+    setActionErr("");
+    const res = await fetch(`/api/products/${p.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ active: !p.active }),
     });
+    if (!res.ok) setActionErr((await res.json().catch(() => ({}))).error || "Couldn't change it.");
     load();
   }
 
@@ -113,13 +125,22 @@ export default function ProductsPage() {
             {counts.attention > 0 ? ` · ${counts.attention} need${counts.attention === 1 ? "s" : ""} attention` : ""}
         </>}
         actions={<>
-          <Link href="/dashboard/products/inventory" className="px-3 py-2 border border-app-border rounded-lg text-sm text-text-primary hover:bg-app-bg">Receive stock</Link>
+          <Link href="/dashboard/products/inventory" className="px-3 py-2 border border-app-border rounded-lg text-sm text-text-primary hover:bg-app-bg">{store.can("stock") ? "Receive stock" : "Inventory"}</Link>
           <Link href="/dashboard/products/bookings" className="px-3 py-2 border border-app-border rounded-lg text-sm text-text-primary hover:bg-app-bg">Bookings{pendingTotal > 0 ? ` · ${pendingTotal} waiting` : ""}</Link>
-          <button onClick={() => setShowAdd(true)} className="px-4 py-2 bg-brand text-white rounded-lg text-sm font-medium hover:bg-brand-hover">
-            + Add product
-          </button>
+          {canCreate && (
+            <button onClick={() => setShowAdd(true)} className="px-4 py-2 bg-brand text-white rounded-lg text-sm font-medium hover:bg-brand-hover">
+              + Add product
+            </button>
+          )}
         </>}
       />
+
+      {store.ready && !canChangeAnything && (
+        <div className="text-sm rounded-lg px-3 py-2 mb-3 border border-app-border bg-surface text-text-muted">
+          You can see products here but not add, sell or restock them. {STORE_ACCESS_NOTE}.
+        </div>
+      )}
+      {actionErr && <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">{actionErr}</div>}
 
       <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
         <div className="flex gap-1 bg-app-bg rounded-lg p-1 w-fit flex-wrap">
@@ -141,9 +162,13 @@ export default function ProductsPage() {
           </div>
           <h3 className="text-lg font-medium text-text-primary mb-1">No products yet</h3>
           <p className="text-sm text-text-muted mb-4">Add items to sell — gear, apparel, facility rentals, or anything else.</p>
-          <button onClick={() => setShowAdd(true)} className="px-4 py-2 bg-brand text-white rounded-lg text-sm font-medium hover:bg-brand-hover">
-            + Add product
-          </button>
+          {canCreate ? (
+            <button onClick={() => setShowAdd(true)} className="px-4 py-2 bg-brand text-white rounded-lg text-sm font-medium hover:bg-brand-hover">
+              + Add product
+            </button>
+          ) : store.ready ? (
+            <p className="text-sm text-text-muted">{STORE_ACCESS_NOTE}.</p>
+          ) : null}
         </div>
       ) : shown.length === 0 ? (
         <div className="bg-surface rounded-xl border border-app-border p-10 text-center text-sm text-text-muted">Nothing matches this filter.</div>
@@ -160,12 +185,13 @@ export default function ProductsPage() {
               onBookings={() => router.push("/dashboard/products/bookings")}
               onRestock={() => router.push("/dashboard/products/inventory")}
               pending={pendingBy[p.id] ?? 0}
+              can={store.can}
             />
           ))}
         </div>
       )}
 
-      {(showAdd || editing) && (
+      {(showAdd || editing) && (editing ? store.can("edit") : canCreate) && (
         <ProductEditor
           product={editing}
           onClose={() => { setShowAdd(false); setEditing(null); }}
@@ -173,7 +199,7 @@ export default function ProductsPage() {
         />
       )}
 
-      {selling && (
+      {selling && store.can("sell") && (
         <SellModal product={selling} onClose={() => setSelling(null)} onSold={() => { setSelling(null); load(); }} />
       )}
     </div>

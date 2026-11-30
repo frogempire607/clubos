@@ -67,7 +67,7 @@ export async function GET(req: Request) {
             orderBy: { startsAt: "desc" },
           })
         : [],
-      can("events")
+      can("store")
         ? prisma.product.findMany({
             where: { clubId, deletedAt: null, name: like },
             select: { id: true, name: true, price: true },

@@ -244,10 +244,17 @@ async function main() {
 
   // ── The rest of the mapping applied on 2026-09-04 ────────────────────────
   console.log("\nthe other newly-gated routes");
-  check("products POST refuses finances:none",
+  // Since 2026-11-30 products are gated on `store` (scripts/store-permission-
+  // tests.ts has the full matrix). The defaults derive store:view — not enough
+  // to create — and an old finances:edit profile derives store:full.
+  check("products POST refuses the shipped defaults (store:view)",
     denied(await call(PRODUCTS, "POST", staff(COACH_DEFAULTS), COACH_DEFAULTS), 403));
-  check("products POST allows finances:edit",
-    allowed(await call(PRODUCTS, "POST", staff({ ...COACH_DEFAULTS, finances: "edit" }), null)));
+  check("products POST allows store:edit",
+    allowed(await call(PRODUCTS, "POST", staff({ ...COACH_DEFAULTS, store: "edit" }), { ...COACH_DEFAULTS, store: "edit" })));
+  check("products POST still allows an old finances:edit profile (derived store:full)",
+    allowed(await call(PRODUCTS, "POST", staff({ ...COACH_DEFAULTS, finances: "edit" }), { ...COACH_DEFAULTS, finances: "edit" })));
+  check("products POST allows Sal (Events full, Finances view → store:edit)",
+    allowed(await call(PRODUCTS, "POST", staff(SAL_PERMISSIONS), SAL_PERMISSIONS)));
 
   check("relationships POST refuses members:view",
     denied(await call(RELATIONSHIPS, "POST", staff(COACH_DEFAULTS), COACH_DEFAULTS, { id: "m1" }), 403));

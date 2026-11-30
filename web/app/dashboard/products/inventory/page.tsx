@@ -9,6 +9,8 @@ import Link from "next/link";
 import { ArrowLeft, Minus, Plus } from "lucide-react";
 import type { InventoryView, InventoryRow } from "@/lib/productInventory";
 import PageHeader from "@/components/PageHeader";
+import { useStoreAccess } from "@/components/products/useStoreAccess";
+import { STORE_ACCESS_NOTE } from "@/lib/storePermissions";
 
 const money = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const PILL: Record<InventoryRow["status"], { label: string; style: React.CSSProperties }> = {
@@ -23,6 +25,9 @@ export default function InventoryPage() {
   const [receiving, setReceiving] = useState<Record<string, string>>({});
   const [err, setErr] = useState("");
   const [q, setQ] = useState("");
+  // Seeing stock needs Store & products: view; changing it needs edit.
+  const store = useStoreAccess();
+  const canStock = store.can("stock");
 
   const load = () => fetch("/api/products/inventory").then((r) => (r.ok ? r.json() : null)).then((d) => d && setView(d));
   useEffect(() => { load(); }, []);
@@ -66,6 +71,11 @@ export default function InventoryPage() {
         ))}
       </div>
 
+      {store.ready && !canStock && (
+        <div className="text-sm rounded-lg px-3 py-2 mb-3 border border-app-border bg-surface text-text-muted">
+          You can see stock but not change it. {STORE_ACCESS_NOTE}.
+        </div>
+      )}
       {err && <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">{err}</div>}
 
       <div className="bg-surface border border-app-border rounded-[14px] overflow-x-auto">
@@ -100,9 +110,9 @@ export default function InventoryPage() {
                 <td className="px-3 py-2 text-text-muted">{r.sku || "—"}</td>
                 <td className="px-3 py-2">
                   <div className="inline-flex items-center border border-app-border rounded-lg overflow-hidden">
-                    <button type="button" aria-label="One less" disabled={busy === key(r) || r.stock <= 0} onClick={() => change(r, { delta: -1 })} className="w-8 h-8 flex items-center justify-center hover:bg-app-bg disabled:opacity-30"><Minus size={13} /></button>
+                    <button type="button" aria-label="One less" disabled={!canStock || busy === key(r) || r.stock <= 0} title={canStock ? undefined : STORE_ACCESS_NOTE} onClick={() => change(r, { delta: -1 })} className="w-8 h-8 flex items-center justify-center hover:bg-app-bg disabled:opacity-30"><Minus size={13} /></button>
                     <span className="w-10 text-center font-semibold tabular-nums">{r.stock}</span>
-                    <button type="button" aria-label="One more" disabled={busy === key(r)} onClick={() => change(r, { delta: 1 })} className="w-8 h-8 flex items-center justify-center hover:bg-app-bg disabled:opacity-30"><Plus size={13} /></button>
+                    <button type="button" aria-label="One more" disabled={!canStock || busy === key(r)} title={canStock ? undefined : STORE_ACCESS_NOTE} onClick={() => change(r, { delta: 1 })} className="w-8 h-8 flex items-center justify-center hover:bg-app-bg disabled:opacity-30"><Plus size={13} /></button>
                   </div>
                 </td>
                 <td className="px-3 py-2 tabular-nums text-text-muted">{r.threshold}</td>
@@ -111,7 +121,7 @@ export default function InventoryPage() {
                 <td className="px-3 py-2"><span className="text-[12px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap" style={PILL[r.status].style}>{PILL[r.status].label}</span></td>
                 <td className="px-3 py-2">
                   <div className="flex items-center gap-1">
-                    <input aria-label="Units received" inputMode="numeric" value={receiving[key(r)] ?? ""} onChange={(e) => setReceiving((m) => ({ ...m, [key(r)]: e.target.value.replace(/[^0-9]/g, "") }))} placeholder="+ qty" className="w-16 px-2 py-1 border border-app-border rounded-lg text-[13px] bg-surface" />
+                    <input aria-label="Units received" inputMode="numeric" disabled={!canStock} title={canStock ? undefined : STORE_ACCESS_NOTE} value={receiving[key(r)] ?? ""} onChange={(e) => setReceiving((m) => ({ ...m, [key(r)]: e.target.value.replace(/[^0-9]/g, "") }))} placeholder="+ qty" className="w-16 px-2 py-1 border border-app-border rounded-lg text-[13px] bg-surface disabled:opacity-50" />
                     {receiving[key(r)] && <button type="button" disabled={busy === key(r)} onClick={() => change(r, { delta: Number(receiving[key(r)]) })} className="text-[12px] font-semibold text-brand">Add</button>}
                   </div>
                 </td>

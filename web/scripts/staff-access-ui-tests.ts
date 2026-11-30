@@ -72,7 +72,7 @@ check("advanced closed at none", !advancedOpen("messages", "none") && !advancedO
 check("advanced open above none", advancedOpen("messages", "view") && advancedOpen("billing", "view"));
 check("no advanced on Members", !advancedOpen("members", "full"));
 
-check("summary counts defaults", levelSummary(saved.levels) === "Full in 1 area · edit in 1 · view in 5 · none in 4", levelSummary(saved.levels));
+check("summary counts defaults (store:view is the 6th view area)", levelSummary(saved.levels) === "Full in 1 area · edit in 1 · view in 6 · none in 4", levelSummary(saved.levels));
 check("summary folds send into edit", levelSummary({ ...saved.levels, messages: "send", members: "edit" }).includes("edit in 2"));
 
 const ch = describeAccessChanges("Sal", toAccessState(saved), toAccessState({ ...lv, messages: { ...lv.messages, bulk: true } }));

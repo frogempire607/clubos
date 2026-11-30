@@ -4,7 +4,7 @@ import { formatZodError } from "@/lib/zodErrors";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { requirePermission } from "@/lib/apiGuard";
+import { requireStoreAccess } from "@/lib/apiGuard";
 import { ALL_PRODUCT_TYPES } from "@/lib/productSettings";
 import { mintProductSlug } from "@/lib/productPublic";
 
@@ -32,8 +32,9 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   const session = await getServerSession(authOptions);
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   // 2026-10-07: was role-only — any staff login could reprice a product.
-  // Same key as creating one (POST /api/products: finances:edit).
-  const denied = requirePermission(session, "finances", "edit");
+  // Store & products: edit (same as creating one). Turning a product on or off
+  // is archiving, which needs full — checked below once we know it changes.
+  const denied = await requireStoreAccess(session, "edit");
   if (denied) return denied;
 
   const existing = await prisma.product.findFirst({
@@ -44,6 +45,10 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   try {
     const body = schema.parse(await req.json());
     const { publicSlug, ...rest } = body;
+    if (rest.active !== undefined && rest.active !== existing.active) {
+      const archive = await requireStoreAccess(session, "archive");
+      if (archive) return archive;
+    }
     const showLocation = rest.showLocation ?? existing.showLocation;
     const wantsPublic = showLocation === "PUBLIC_CHECKOUT" || (rest.visibility ?? existing.visibility) === "PUBLIC_ONLY";
     const nextSlug =
@@ -64,8 +69,8 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
   const params = await context.params;
   const session = await getServerSession(authOptions);
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  // Staff with full Events/purchase-options access can delete — not owner-only.
-  const denied = requirePermission(session, "events", "full");
+  // Store & products: full — not owner-only.
+  const denied = await requireStoreAccess(session, "delete");
   if (denied) return denied;
 
   const existing = await prisma.product.findFirst({

@@ -46,6 +46,7 @@ export type PermissionKey =
   | "attendance"
   | "classes"
   | "events"
+  | "store"
   | "schedule"
   | "messages"
   | "documents"
@@ -64,7 +65,12 @@ export const PERMISSION_CATALOG: {
   { key: "members", label: "Members", description: "View / edit member profiles", levels: ["none", "view", "edit", "full"] },
   { key: "attendance", label: "Attendance", description: "Take and edit attendance", levels: ["none", "edit", "full"] },
   { key: "classes", label: "Classes", description: "Manage recurring classes", levels: ["none", "view", "edit", "full"] },
-  { key: "events", label: "Events & purchase options", description: "Manage events, memberships, products", levels: ["none", "view", "edit", "full"] },
+  { key: "events", label: "Events & purchase options", description: "Manage events, memberships and privates", levels: ["none", "view", "edit", "full"] },
+  // Products, stock, the Sell button and product bookings (2026-11-30). Before
+  // this key existed those routes checked `finances` (and one `events`), while
+  // this editor told the owner Events covered products. See STORE_ACTION_LEVEL
+  // in lib/storePermissions.ts for what each level allows.
+  { key: "store", label: "Store & products", description: "Add and edit products, stock, and sell at the front desk", levels: ["none", "view", "edit", "full"] },
   { key: "schedule", label: "Staff schedule", description: "View / edit the staff schedule & availability", levels: ["none", "view", "edit"] },
   { key: "messages", label: "Messaging", description: "Message members & post announcements", levels: ["none", "view", "send", "full"] },
   { key: "documents", label: "Documents", description: "View / edit waivers & forms", levels: ["none", "view", "edit", "full"] },
@@ -87,6 +93,9 @@ export const DEFAULT_PERMISSIONS: Record<PermissionKey, PermissionLevel> = {
   attendance: "full",
   classes: "view",
   events: "view",
+  // What deriveStoreLevel gives the rest of these defaults (events:view), so a
+  // fresh invite and an old profile with the same other levels read the same.
+  store: "view",
   schedule: "view",
   messages: "send",
   documents: "view",
@@ -96,19 +105,49 @@ export const DEFAULT_PERMISSIONS: Record<PermissionKey, PermissionLevel> = {
   staff: "none",
 };
 
+function isLevel(v: unknown): v is PermissionLevel {
+  return v === "none" || v === "view" || v === "send" || v === "edit" || v === "full";
+}
+
+/**
+ * The Store & products level a profile has when `store` was never saved on it.
+ *
+ * Every profile written before 2026-11-30 lacks the key, and the product
+ * routes used to check `finances` (create/edit/sell/stock/inventory) and
+ * `events` (delete, bookings). This keeps everyone's access without rewriting
+ * a single production row:
+ *
+ *   finances full or edit       → store full
+ *   events full                 → store edit
+ *   finances or events view+    → store view
+ *   otherwise                   → store none
+ *
+ * Takes the OTHER levels already resolved (defaults filled in), so a profile
+ * missing `events` is read with the same events:view default every guard
+ * already applied to it. Once an owner saves the profile in the editor, `store`
+ * is stored explicitly and this is no longer consulted for that person.
+ */
+export function deriveStoreLevel(levels: { finances: PermissionLevel; events: PermissionLevel }): PermissionLevel {
+  if (levels.finances === "full" || levels.finances === "edit") return "full";
+  if (levels.events === "full") return "edit";
+  if (levelRank(levels.finances) >= RANK.view || levelRank(levels.events) >= RANK.view) return "view";
+  return "none";
+}
+
 // Backward-compatible: older profiles only stored
 // {members,events,messages,finances,documents,staff}. Fill any missing key
-// from defaults; coerce unknown values to "none".
+// from defaults; coerce unknown values to "none". `store` is the exception —
+// a missing store level is DERIVED from finances/events (deriveStoreLevel),
+// never taken from the default, so nobody loses product access they had.
 export function resolvePermissions(raw: unknown): Record<PermissionKey, PermissionLevel> {
   const obj = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const out = {} as Record<PermissionKey, PermissionLevel>;
   for (const key of PERMISSION_KEYS) {
+    if (key === "store") continue;
     const v = obj[key];
-    out[key] =
-      v === "none" || v === "view" || v === "send" || v === "edit" || v === "full"
-        ? (v as PermissionLevel)
-        : DEFAULT_PERMISSIONS[key];
+    out[key] = isLevel(v) ? v : DEFAULT_PERMISSIONS[key];
   }
+  out.store = isLevel(obj.store) ? obj.store : deriveStoreLevel(out);
   return out;
 }
 
@@ -245,9 +284,11 @@ export const PATH_PERMISSIONS: { prefix: string; rule: NavRule }[] = [
   // refused at the old URL rather than being sent through a redirect that then
   // refuses them, and an old bookmark gets the same answer it always got.
   { prefix: "/dashboard/purchase-options", rule: { key: "events", level: "view" } },
+  { prefix: "/dashboard/purchase-options/products", rule: { key: "store", level: "view" } },
   { prefix: "/dashboard/memberships", rule: { key: "events", level: "view" } },
   { prefix: "/dashboard/privates", rule: { key: "events", level: "view" } },
-  { prefix: "/dashboard/products", rule: { key: "events", level: "view" } },
+  // Products, inventory, product bookings, product tags: Store & products.
+  { prefix: "/dashboard/products", rule: { key: "store", level: "view" } },
   { prefix: "/dashboard/calendar", rule: { key: "schedule", level: "view" } },
   { prefix: "/dashboard/communication", rule: { key: "messages", level: "view" } },
   { prefix: "/dashboard/messages", rule: { key: "messages", level: "view" } },

@@ -5,6 +5,7 @@
 // nothing here is typed twice.
 
 import { MoreVertical } from "lucide-react";
+import { STORE_ACCESS_NOTE, type StoreAction } from "@/lib/storePermissions";
 import {
   isBookable,
   PRODUCT_TYPE_LABELS,
@@ -68,7 +69,7 @@ export function deriveCard(p: CardProduct) {
   return { settings: s, ledger, bookable, fronts, cover, badge, chips, priceLine, primary, needsAttention };
 }
 
-export default function ProductCard({ product: p, onSell, onEdit, onToggleActive, onRemove, onBookings, onRestock, pending = 0 }: {
+export default function ProductCard({ product: p, onSell, onEdit, onToggleActive, onRemove, onBookings, onRestock, pending = 0, can = () => true }: {
   product: CardProduct;
   onSell: () => void;
   onEdit: () => void;
@@ -78,6 +79,8 @@ export default function ProductCard({ product: p, onSell, onEdit, onToggleActive
   onRestock?: () => void;
   /** B10 slice 3 — bookings of this product waiting on staff. */
   pending?: number;
+  /** Store & products: which actions this person may take (lib/storePermissions). */
+  can?: (action: StoreAction) => boolean;
 }) {
   const d = deriveCard(p);
   if (pending > 0) d.chips.push(`${pending} pending`);
@@ -88,6 +91,15 @@ export default function ProductCard({ product: p, onSell, onEdit, onToggleActive
     muted: { background: "var(--color-chip-surface)", color: "var(--color-chip-text)" },
   }[d.badge.tone];
   const primaryAction = d.primary === "Activate" ? onToggleActive : d.primary === "Bookings" ? onBookings ?? onEdit : d.primary === "Restock" ? onRestock ?? onEdit : onSell;
+  // Restock opens the inventory screen, which anyone with view can read.
+  const primaryAllowed = d.primary === "Activate" ? can("archive") : d.primary === "Bookings" ? can("bookings_list") : d.primary === "Restock" ? can("inventory") : can("sell");
+  const menu = {
+    edit: can("edit"),
+    sell: p.active && !d.bookable && can("sell"),
+    archive: can("archive"),
+    remove: can("delete"),
+  };
+  const anyMenu = menu.edit || menu.sell || menu.archive || menu.remove;
 
   return (
     <div className={`bg-surface rounded-[14px] border border-app-border overflow-hidden flex flex-col ${p.active ? "" : "opacity-70"}`}>
@@ -116,16 +128,16 @@ export default function ProductCard({ product: p, onSell, onEdit, onToggleActive
           </div>
         )}
         <div className="mt-auto pt-2 flex items-center justify-between gap-2" style={{ borderTop: "1px solid var(--color-hairline)" }}>
-          <button type="button" onClick={primaryAction} className={`text-xs font-semibold px-3 py-1.5 rounded-lg ${d.primary === "Sell" ? "bg-brand text-white hover:bg-brand-hover" : "border border-app-border text-text-primary hover:bg-app-bg"}`}>{d.primary}</button>
-          <details className="relative">
+          <button type="button" onClick={primaryAction} disabled={!primaryAllowed} title={primaryAllowed ? undefined : STORE_ACCESS_NOTE} className={`text-xs font-semibold px-3 py-1.5 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed ${d.primary === "Sell" ? "bg-brand text-white hover:bg-brand-hover" : "border border-app-border text-text-primary hover:bg-app-bg"}`}>{d.primary}</button>
+          {anyMenu && <details className="relative">
             <summary className="list-none cursor-pointer w-8 h-8 rounded-lg hover:bg-app-bg flex items-center justify-center text-text-muted" aria-label="More actions"><MoreVertical size={16} /></summary>
             <div className="absolute right-0 bottom-9 z-20 w-44 bg-surface border border-app-border rounded-xl shadow-lg p-1 text-sm">
-              <button type="button" onClick={onEdit} className="block w-full text-left px-3 py-2 rounded-lg hover:bg-app-bg text-text-primary">Edit</button>
-              {p.active && !d.bookable && <button type="button" onClick={onSell} className="block w-full text-left px-3 py-2 rounded-lg hover:bg-app-bg text-text-primary">Sell</button>}
-              <button type="button" onClick={onToggleActive} className="block w-full text-left px-3 py-2 rounded-lg hover:bg-app-bg text-text-primary">{p.active ? "Deactivate" : "Activate"}</button>
-              <button type="button" onClick={onRemove} className="block w-full text-left px-3 py-2 rounded-lg hover:bg-red-50 text-red-600">Remove</button>
+              {menu.edit && <button type="button" onClick={onEdit} className="block w-full text-left px-3 py-2 rounded-lg hover:bg-app-bg text-text-primary">Edit</button>}
+              {menu.sell && <button type="button" onClick={onSell} className="block w-full text-left px-3 py-2 rounded-lg hover:bg-app-bg text-text-primary">Sell</button>}
+              {menu.archive && <button type="button" onClick={onToggleActive} className="block w-full text-left px-3 py-2 rounded-lg hover:bg-app-bg text-text-primary">{p.active ? "Deactivate" : "Activate"}</button>}
+              {menu.remove && <button type="button" onClick={onRemove} className="block w-full text-left px-3 py-2 rounded-lg hover:bg-red-50 text-red-600">Remove</button>}
             </div>
-          </details>
+          </details>}
         </div>
       </div>
     </div>

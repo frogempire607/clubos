@@ -73,7 +73,7 @@ const strip = (s: string) =>
  * a route that was already correct.
  */
 const GUARD =
-  /require(Permission|PermissionLive|Owner|OwnerLive|MessagesSubScope)\s*\(|has(Permission|PermissionLive|MessagesSubScope|BillingSubScope|ReportScope|ReportsAny)\s*\(|assertCanRespondToRegistration|canDecideRegistrations|resolveFamilyCapabilities\s*\(|checkAssignmentChange\s*\(/;
+  /require(Permission|PermissionLive|Owner|OwnerLive|MessagesSubScope|StoreAccess)\s*\(|has(Permission|PermissionLive|MessagesSubScope|BillingSubScope|ReportScope|ReportsAny)\s*\(|assertCanRespondToRegistration|canDecideRegistrations|resolveFamilyCapabilities\s*\(|checkAssignmentChange\s*\(/;
 
 /**
  * Not staff-facing, so a permission key is the wrong question:
