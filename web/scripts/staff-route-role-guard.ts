@@ -70,7 +70,7 @@ const strip = (s: string) =>
 const ROLE_GUARD = new RegExp(
   [
     // permission helpers (owner bypasses; a MEMBER is refused by all of them)
-    String.raw`require(Permission|PermissionLive|Owner|OwnerLive|MessagesSubScope|Staff|StoreAccess)\s*\(`,
+    String.raw`require(Permission|PermissionLive|Owner|OwnerLive|MessagesSubScope|Staff|StoreAccess|MembershipAccess)\s*\(`,
     String.raw`has(PermissionLive|MessagesSubScope|BillingSubScope|ReportScope|ReportsAny)\s*\(`,
     String.raw`isOwnerLive\s*\(`,
     String.raw`assertCanRespondToRegistration|canDecideRegistrations|checkAssignmentChange\s*\(`,

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { hasPermission, hasMessagesSubScope, type PermissionKey, type PermissionLevel, type MessagesSubScope } from "@/lib/permissions";
 import { STORE_ACTION_LEVEL, STORE_ALSO_NEEDS, STORE_ACCESS_NOTE, STORE_REFUND_NOTE, type StoreAction } from "@/lib/storePermissions";
+import { MEMBERSHIP_ACTION_LEVEL, MEMBERSHIP_ACCESS_NOTE, type MembershipAction } from "@/lib/membershipPermissions";
 
 // ── Live permission resolution ──────────────────────────────────────────────
 //
@@ -341,4 +342,18 @@ export async function requireStoreAccess(session: Sess, action: StoreAction): Pr
     }
   }
   return null;
+}
+
+/**
+ * The ONE guard for membership-PLAN routes (create, edit, duplicate, archive,
+ * delete). Same contract as requireStoreAccess: live, owner bypass, members
+ * refused, level from MEMBERSHIP_ACTION_LEVEL so the screen and the server
+ * agree. Moving existing members to a new price is NOT behind this — it stays
+ * owner-only on the price-change routes.
+ */
+export async function requireMembershipAccess(session: Sess, action: MembershipAction): Promise<NextResponse | null> {
+  const denied = await requirePermissionLive(session, "memberships", MEMBERSHIP_ACTION_LEVEL[action]);
+  if (!denied) return null;
+  if (denied.status !== 403 || (session?.user as any)?.role !== "STAFF") return denied;
+  return NextResponse.json({ error: `${MEMBERSHIP_ACCESS_NOTE}.`, code: "MEMBERSHIPS_PERMISSION_REQUIRED" }, { status: 403 });
 }

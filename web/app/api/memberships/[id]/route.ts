@@ -9,7 +9,7 @@ import {
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { requirePermission, requireStaff } from "@/lib/apiGuard";
+import { requireMembershipAccess, requireStaff } from "@/lib/apiGuard";
 import { writeBillingAudit } from "@/lib/billingAudit";
 import { diffMembership, describeChanges } from "@/lib/membershipAudit";
 
@@ -74,8 +74,9 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   const session = await getServerSession(authOptions);
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   // 2026-10-07: was role-only — any staff login could change a plan's prices.
-  // Same key as creating a plan (POST /api/memberships: finances:edit).
-  const denied = requirePermission(session, "finances", "edit");
+  // Memberships: edit (same as creating a plan). Turning a plan on or off is
+  // archiving, which needs full — checked below once we know it changes.
+  const denied = await requireMembershipAccess(session, "edit");
   if (denied) return denied;
 
   const membership = await requireMembership(params.id, session.user.clubId);
@@ -84,6 +85,10 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   try {
     const body = await req.json();
     const data = updateSchema.parse(body);
+    if (data.active !== undefined && data.active !== membership.active) {
+      const archive = await requireMembershipAccess(session, "archive");
+      if (archive) return archive;
+    }
 
     // undefined = the caller is not touching options at all; null = they sent
     // something the parser could not read, which must fail loudly.
@@ -185,8 +190,8 @@ export async function DELETE(_: Request, context: { params: Promise<{ id: string
   const params = await context.params;
   const session = await getServerSession(authOptions);
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  // Staff with full Events/purchase-options access can delete — not owner-only.
-  const denied = requirePermission(session, "events", "full");
+  // Memberships: full — not owner-only.
+  const denied = await requireMembershipAccess(session, "delete");
   if (denied) return denied;
 
   const membership = await requireMembership(params.id, session.user.clubId);

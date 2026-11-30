@@ -310,10 +310,10 @@ async function main() {
   {
     const { accessAboveOwn } = require("../lib/staffAccess.ts") as typeof import("../lib/staffAccess");
     const mgr = { ...COACH, staff: "full", finances: "view" };
-    // `store` is sent explicitly here, as the editor always does — so only
+    // `store` and `memberships` are sent explicitly, as the editor does — so only
     // finances is being raised (COACH derives store:view).
     check("raising finances to full with only finances:view is refused",
-      accessAboveOwn(mgr, COACH, { ...COACH, store: "view", finances: "full" }).length === 1);
+      accessAboveOwn(mgr, COACH, { ...COACH, store: "view", memberships: "view", finances: "full" }).length === 1);
     // Without an explicit store, finances:full would DERIVE store:full — the
     // fallback must not become a side door around the no-escalation rule.
     check("…and the store:full that finances:full would derive is refused too",
@@ -637,7 +637,7 @@ async function main() {
     check("signing in again clears the mark", t.revoked === undefined && t.id === "coachA");
     check("sessionPermissions keeps levels + sub-scope maps and nothing else",
       JSON.stringify(Object.keys(sessionPermissions({ classes: "edit", junk: 1, messages_subScopes: { bulk: true } })).sort()) ===
-      JSON.stringify(["attendance", "billing", "classes", "documents", "events", "finances", "members", "messages", "messages_subScopes", "reports", "schedule", "staff", "store"].sort()));
+      JSON.stringify(["attendance", "billing", "classes", "documents", "events", "finances", "members", "memberships", "messages", "messages_subScopes", "reports", "schedule", "staff", "store"].sort()));
   }
 
   // ── 7. Reads ─────────────────────────────────────────────────────────────
@@ -831,7 +831,7 @@ async function main() {
   o = await call(MEMBER_ID, "PATCH", sess("viewer"), { params: { id: "m1" }, body: {} });
   check("members/[id] PATCH: members:view → 403 (needs members:edit)", is(o, 403), why(o));
   o = await call(MEMBERSHIP_ID, "PATCH", sess("coachA"), { params: { id: "ms1" }, body: {} });
-  check("memberships/[id] PATCH: finances:none → 403 (needs finances:edit)", is(o, 403), why(o));
+  check("memberships/[id] PATCH: a coach with derived memberships:view → 403 (needs memberships:edit)", is(o, 403), why(o));
   o = await call(PRODUCT_ID, "PATCH", sess("coachA"), { params: { id: "p1" }, body: {} });
   check("products/[id] PATCH: a coach with derived store:view → 403 (needs store:edit)", is(o, 403), why(o));
   o = await call(EXPENSES, "POST", sess("mgr"), { body: {} });
