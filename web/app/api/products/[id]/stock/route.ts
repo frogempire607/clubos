@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { requirePermissionLive } from "@/lib/apiGuard";
+import { requireStoreAccess } from "@/lib/apiGuard";
 import { adjustStock } from "@/lib/productInventory";
 import { derivedInventory, normalizeProductSettings } from "@/lib/productSettings";
 
@@ -21,7 +21,7 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   const { id } = await context.params;
   const session = await getServerSession(authOptions);
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const denied = await requirePermissionLive(session, "finances", "edit");
+  const denied = await requireStoreAccess(session, "stock");
   if (denied) return denied;
   const body = schema.safeParse(await req.json().catch(() => ({})));
   if (!body.success || (body.data.delta === undefined && body.data.set === undefined)) {

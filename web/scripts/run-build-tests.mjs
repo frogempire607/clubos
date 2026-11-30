@@ -30,6 +30,15 @@ export const GATED = [
   ["scripts/tier-gating-guard.ts"],
   ["scripts/subscription-truth-guard.ts"],
   ["scripts/permission-boundary-guard.ts"],
+  // 2026-11-30: staff product routes are gated on Store & products only —
+  // one helper (requireStoreAccess), never finances/events again; plus every
+  // route × level, the no-data-write fallback for old profiles, and Sal.
+  ["scripts/store-permission-guard.ts"],
+  ["scripts/store-permission-tests.ts"],
+  // Same for membership PLANS: requireMembershipAccess only, never finances/
+  // events/members; every plan route x level, the fallback, Sal.
+  ["scripts/membership-permission-guard.ts"],
+  ["scripts/membership-permission-tests.ts"],
   // 2026-11-15: READ handlers too. Any signed-in parent could call the staff
   // roster export, member list, attendance rosters and exports directly —
   // middleware does not cover /api. Zero open handlers, and it stays zero.

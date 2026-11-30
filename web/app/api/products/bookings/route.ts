@@ -4,7 +4,7 @@ import { formatZodError } from "@/lib/zodErrors";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { requirePermissionLive } from "@/lib/apiGuard";
+import { requireStoreAccess } from "@/lib/apiGuard";
 import { isBookable, normalizeProductSettings } from "@/lib/productSettings";
 import { lengthOptions } from "@/lib/productBooking";
 import { clubTimezone, createProductBooking } from "@/lib/productBookingServer";
@@ -15,7 +15,7 @@ import { clubTimezone, createProductBooking } from "@/lib/productBookingServer";
 export async function GET(req: Request) {
   const session = await getServerSession(authOptions);
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const denied = await requirePermissionLive(session, "events", "view");
+  const denied = await requireStoreAccess(session, "bookings_list");
   if (denied) return denied;
   const clubId = session.user.clubId;
   const url = new URL(req.url);
@@ -75,7 +75,7 @@ const addSchema = z.object({
 export async function POST(req: Request) {
   const session = await getServerSession(authOptions);
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const denied = await requirePermissionLive(session, "events", "edit");
+  const denied = await requireStoreAccess(session, "booking_add");
   if (denied) return denied;
   try {
     const body = addSchema.parse(await req.json());

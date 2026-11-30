@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { hasPermission, hasMessagesSubScope, type PermissionKey, type PermissionLevel, type MessagesSubScope } from "@/lib/permissions";
+import { STORE_ACTION_LEVEL, STORE_ALSO_NEEDS, STORE_ACCESS_NOTE, STORE_REFUND_NOTE, type StoreAction } from "@/lib/storePermissions";
+import { MEMBERSHIP_ACTION_LEVEL, MEMBERSHIP_ACCESS_NOTE, type MembershipAction } from "@/lib/membershipPermissions";
 
 // ── Live permission resolution ──────────────────────────────────────────────
 //
@@ -314,4 +316,44 @@ export async function isOwnerLive(session: Sess): Promise<boolean> {
   const live = await liveUser(userId);
   if (live === undefined || isRevoked(live, (session.user as any)?.clubId)) return false;
   return live!.role === "OWNER";
+}
+
+/**
+ * The ONE guard for staff product routes (Store & products). Resolves live,
+ * like every money-adjacent route, and reads the level each action needs from
+ * STORE_ACTION_LEVEL so the screens and the server agree. A card refund also
+ * needs billing:full (STORE_ALSO_NEEDS). Owners bypass; members are refused.
+ *
+ * Only the permission check lives here. Where a sale's money lands (Financials,
+ * via lib/productMoney.ts) is untouched by who is allowed to make it.
+ */
+export async function requireStoreAccess(session: Sess, action: StoreAction): Promise<NextResponse | null> {
+  const denied = await requirePermissionLive(session, "store", STORE_ACTION_LEVEL[action]);
+  if (denied) {
+    if (denied.status !== 403 || (session?.user as any)?.role !== "STAFF") return denied;
+    return NextResponse.json({ error: `${STORE_ACCESS_NOTE}.`, code: "STORE_PERMISSION_REQUIRED" }, { status: 403 });
+  }
+  const extra = STORE_ALSO_NEEDS[action];
+  if (extra) {
+    const money = await requirePermissionLive(session, extra.key, extra.level);
+    if (money) {
+      if (money.status !== 403) return money;
+      return NextResponse.json({ error: `${STORE_REFUND_NOTE}.`, code: "BILLING_PERMISSION_REQUIRED" }, { status: 403 });
+    }
+  }
+  return null;
+}
+
+/**
+ * The ONE guard for membership-PLAN routes (create, edit, duplicate, archive,
+ * delete). Same contract as requireStoreAccess: live, owner bypass, members
+ * refused, level from MEMBERSHIP_ACTION_LEVEL so the screen and the server
+ * agree. Moving existing members to a new price is NOT behind this — it stays
+ * owner-only on the price-change routes.
+ */
+export async function requireMembershipAccess(session: Sess, action: MembershipAction): Promise<NextResponse | null> {
+  const denied = await requirePermissionLive(session, "memberships", MEMBERSHIP_ACTION_LEVEL[action]);
+  if (!denied) return null;
+  if (denied.status !== 403 || (session?.user as any)?.role !== "STAFF") return denied;
+  return NextResponse.json({ error: `${MEMBERSHIP_ACCESS_NOTE}.`, code: "MEMBERSHIPS_PERMISSION_REQUIRED" }, { status: 403 });
 }

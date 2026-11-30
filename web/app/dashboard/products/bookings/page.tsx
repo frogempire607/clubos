@@ -12,6 +12,8 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import PageHeader from "@/components/PageHeader";
+import { useStoreAccess } from "@/components/products/useStoreAccess";
+import { STORE_ACCESS_NOTE, STORE_REFUND_NOTE } from "@/lib/storePermissions";
 
 type Opt = { key: string; label: string; mins: number; price: number; tierName: string | null };
 type Booking = {
@@ -39,6 +41,21 @@ export default function ProductBookingsPage() {
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const [adding, setAdding] = useState(false);
+  // Store & products: view sees bookings; edit adds and manages them; a card
+  // refund also needs full + Billing management full.
+  const store = useStoreAccess();
+  const canAdd = store.can("booking_add");
+  const canManage = store.can("booking_manage");
+  const canRefund = store.can("refund");
+  /** Ask about a card refund only when this person may give one. */
+  const askRefund = async (b: Booking, question: string) => {
+    if (!(b.paidByCard && b.amountPaid > 0)) return false;
+    if (!canRefund) {
+      await confirmDialog(`${STORE_REFUND_NOTE}, so the ${money(b.amountPaid)} paid by card stays with the club. Ask the owner if it should be refunded.`);
+      return false;
+    }
+    return confirmDialog(question);
+  };
 
   const range = useMemo(() => ({ from: week, to: new Date(week.getFullYear(), week.getMonth(), week.getDate() + 7) }), [week]);
   const load = () =>
@@ -73,9 +90,14 @@ export default function ProductBookingsPage() {
           <button type="button" aria-label="Previous week" onClick={() => setWeek((w) => new Date(w.getFullYear(), w.getMonth(), w.getDate() - 7))} className="w-9 h-9 rounded-lg border border-app-border flex items-center justify-center hover:bg-app-bg"><ChevronLeft size={16} /></button>
           <span className="text-sm text-text-primary tabular-nums min-w-[150px] text-center">{week.toLocaleDateString("en-US", { month: "short", day: "numeric" })} – {new Date(week.getFullYear(), week.getMonth(), week.getDate() + 6).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span>
           <button type="button" aria-label="Next week" onClick={() => setWeek((w) => new Date(w.getFullYear(), w.getMonth(), w.getDate() + 7))} className="w-9 h-9 rounded-lg border border-app-border flex items-center justify-center hover:bg-app-bg"><ChevronRight size={16} /></button>
-          <button type="button" onClick={() => setAdding(true)} disabled={!data?.products.length} className="inline-flex items-center gap-1 px-3 py-2 bg-brand text-white rounded-lg text-sm font-medium hover:bg-brand-hover disabled:opacity-50"><Plus size={14} /> Add booking</button>
+          {canAdd && <button type="button" onClick={() => setAdding(true)} disabled={!data?.products.length} className="inline-flex items-center gap-1 px-3 py-2 bg-brand text-white rounded-lg text-sm font-medium hover:bg-brand-hover disabled:opacity-50"><Plus size={14} /> Add booking</button>}
         </>}
       />
+      {store.ready && !canManage && (
+        <div className="text-sm rounded-lg px-3 py-2 mb-3 border border-app-border bg-surface text-text-muted">
+          You can see bookings but not add, approve or cancel them. {STORE_ACCESS_NOTE}.
+        </div>
+      )}
       {msg && <div className="text-sm rounded-lg px-3 py-2 mb-3 bg-brand/5 border border-brand/25 text-text-primary">{msg}</div>}
       {err && <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">{err}</div>}
       {data && data.products.length === 0 && (
@@ -133,19 +155,19 @@ export default function ProductBookingsPage() {
                 {Object.keys(b.answers ?? {}).length > 0 && <div className="text-[12px] text-text-muted">{Object.entries(b.answers).map(([k, v]) => `${k}: ${v}`).join(" · ")}</div>}
                 {b.notes && <div className="text-[12px] text-text-muted whitespace-pre-wrap">{b.notes}</div>}
                 {(b.email || b.phone) && <div className="text-[12px] text-text-muted">{[b.email, b.phone].filter(Boolean).join(" · ")}</div>}
-                {!closed && (
+                {!closed && canManage && (
                   <div className="flex flex-wrap gap-1.5 mt-2">
                     {b.status === "PENDING" && (
                       <>
                         <button type="button" disabled={busy === b.id} onClick={() => act(b, { action: "approve" })} className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-brand text-white disabled:opacity-50">Approve</button>
-                        <button type="button" disabled={busy === b.id} onClick={async () => { const reason = (await promptDialog("Reason (the family sees it):")) ?? ""; act(b, { action: "decline", reason, refund: b.paidByCard && b.amountPaid > 0 && (await confirmDialog(`Refund the ${money(b.amountPaid)} they paid by card?`)) }); }} className="text-xs px-2.5 py-1.5 rounded-lg border border-app-border disabled:opacity-50">Decline</button>
+                        <button type="button" disabled={busy === b.id} onClick={async () => { const reason = (await promptDialog("Reason (the family sees it):")) ?? ""; act(b, { action: "decline", reason, refund: await askRefund(b, `Refund the ${money(b.amountPaid)} they paid by card?`) }); }} className="text-xs px-2.5 py-1.5 rounded-lg border border-app-border disabled:opacity-50">Decline</button>
                       </>
                     )}
                     {owed > 0 && b.status === "CONFIRMED" && (
                       <button type="button" disabled={busy === b.id} onClick={async () => { const v = (await promptDialog(`Cash / check received (up to ${money(owed)}):`, owed.toFixed(2))); if (v) act(b, { action: "record_payment", amount: Number(v) }); }} className="text-xs px-2.5 py-1.5 rounded-lg border border-app-border disabled:opacity-50">Take payment</button>
                     )}
                     {b.email && <a href={`mailto:${b.email}`} className="text-xs px-2.5 py-1.5 rounded-lg border border-app-border">Message</a>}
-                    <button type="button" disabled={busy === b.id} onClick={async () => act(b, { action: "cancel", refund: b.paidByCard && b.amountPaid > 0 && (await confirmDialog(`Also refund the ${money(b.amountPaid)} paid by card? (Cancel = keep it)`)) }, "Cancel this booking?")} className="text-xs px-2.5 py-1.5 rounded-lg border border-app-border text-red-700 disabled:opacity-50">Cancel</button>
+                    <button type="button" disabled={busy === b.id} onClick={async () => act(b, { action: "cancel", refund: await askRefund(b, `Also refund the ${money(b.amountPaid)} paid by card? (Cancel = keep it)`) }, "Cancel this booking?")} className="text-xs px-2.5 py-1.5 rounded-lg border border-app-border text-red-700 disabled:opacity-50">Cancel</button>
                   </div>
                 )}
               </div>
@@ -154,7 +176,7 @@ export default function ProductBookingsPage() {
         </div>
       </div>
 
-      {adding && data && <AddBooking data={data} onClose={() => setAdding(false)} onDone={(m) => { setAdding(false); setMsg(m); load(); }} />}
+      {adding && data && canAdd && <AddBooking data={data} onClose={() => setAdding(false)} onDone={(m) => { setAdding(false); setMsg(m); load(); }} />}
     </div>
   );
 }

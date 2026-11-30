@@ -8,7 +8,7 @@ import {
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { requirePermission, requireStaff } from "@/lib/apiGuard";
+import { requireMembershipAccess, requireStaff } from "@/lib/apiGuard";
 import { HOLDS_MEMBERSHIP_STATUSES } from "@/lib/membersQuery";
 import { ensureMembershipProduct } from "@/lib/stripeCatalog";
 
@@ -93,7 +93,7 @@ const createSchema = z.object({
 export async function POST(req: Request) {
   const session = await getServerSession(authOptions);
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const denied = requirePermission(session, "finances", "edit");
+  const denied = await requireMembershipAccess(session, "create");
   if (denied) return denied;
 
   try {

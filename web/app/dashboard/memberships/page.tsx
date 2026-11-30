@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Ticket } from "lucide-react";
 import BulkPriceChangeModal from "@/components/BulkPriceChangeModal";
+import { useSession } from "next-auth/react";
+import { canMembership, MEMBERSHIP_ACCESS_NOTE, type MembershipAction } from "@/lib/membershipPermissions";
 import {
   describeDays,
   entitlementFromSelection,
@@ -84,6 +86,14 @@ const periodLabels: Record<BillingPeriod, string> = {
 };
 
 export default function MembershipsPage() {
+  // Memberships permission: hide what this person can't do instead of letting
+  // them fill a form the server refuses on Save (lib/membershipPermissions).
+  const { data: session, status: sessionStatus } = useSession();
+  const sessUser = session?.user as { role?: string; permissions?: Record<string, unknown> | null } | undefined;
+  const ready = sessionStatus !== "loading";
+  const can = (a: MembershipAction) => ready && canMembership(sessUser?.role, sessUser?.permissions ?? null, a);
+  const isOwner = sessUser?.role === "OWNER";
+  const [planErr, setPlanErr] = useState("");
   const [memberships, setMemberships] = useState<Membership[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAdd, setShowAdd] = useState(false);
@@ -175,14 +185,16 @@ export default function MembershipsPage() {
 
   async function handleDelete(id: string) {
     if (!(await confirmDialog("Delete this membership? Members on this plan won't be affected."))) return;
+    setPlanErr("");
     const res = await fetch(`/api/memberships/${id}`, { method: "DELETE" });
     if (res.ok) load();
+    else setPlanErr((await res.json().catch(() => ({}))).error || "Couldn't delete it.");
   }
 
   async function handleDuplicate(id: string) {
     const res = await fetch(`/api/memberships/${id}/duplicate`, { method: "POST" });
     if (res.ok) load();
-    else void alertDialog("Could not duplicate this membership.");
+    else void alertDialog((await res.json().catch(() => ({}))).error || "Could not duplicate this membership.");
   }
 
   async function handleDeleteDiscount(id: string) {
@@ -201,11 +213,13 @@ export default function MembershipsPage() {
   }
 
   async function handleToggleActive(m: Membership) {
-    await fetch(`/api/memberships/${m.id}`, {
+    setPlanErr("");
+    const res = await fetch(`/api/memberships/${m.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ active: !m.active }),
     });
+    if (!res.ok) setPlanErr((await res.json().catch(() => ({}))).error || "Couldn't change it.");
     load();
   }
 
@@ -248,11 +262,20 @@ export default function MembershipsPage() {
               </span>
             )}
           </button>
-          <button onClick={() => setShowAdd(true)} className="px-4 py-2 bg-brand text-white rounded-lg text-sm font-medium hover:bg-brand-hover">
-            + Add membership
-          </button>
+          {can("create") && (
+            <button onClick={() => setShowAdd(true)} className="px-4 py-2 bg-brand text-white rounded-lg text-sm font-medium hover:bg-brand-hover">
+              + Add membership
+            </button>
+          )}
         </>}
       />
+
+      {ready && !can("create") && (
+        <div className="text-sm rounded-lg px-3 py-2 mb-3 border border-app-border bg-surface text-text-muted">
+          You can see membership plans here but not add or change them. {MEMBERSHIP_ACCESS_NOTE}.
+        </div>
+      )}
+      {planErr && <div className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 mb-3">{planErr}</div>}
 
       {loading ? (
         <div className="p-8 text-center text-text-muted text-sm">Loading…</div>
@@ -263,9 +286,13 @@ export default function MembershipsPage() {
           </div>
           <h3 className="text-lg font-medium text-text-primary mb-1">No memberships yet</h3>
           <p className="text-sm text-text-muted mb-4">Create your first plan — any name, any price, any time period.</p>
-          <button onClick={() => setShowAdd(true)} className="px-4 py-2 bg-brand text-white rounded-lg text-sm font-medium hover:bg-brand-hover">
-            + Add membership
-          </button>
+          {can("create") ? (
+            <button onClick={() => setShowAdd(true)} className="px-4 py-2 bg-brand text-white rounded-lg text-sm font-medium hover:bg-brand-hover">
+              + Add membership
+            </button>
+          ) : ready ? (
+            <p className="text-sm text-text-muted">{MEMBERSHIP_ACCESS_NOTE}.</p>
+          ) : null}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -328,7 +355,8 @@ export default function MembershipsPage() {
                         {copiedId === m.id ? "Copied!" : "Copy link"}
                       </button>
                     )}
-                    {options.length > 0 && (m.activeMemberCount ?? 0) > 0 && (
+                    {/* Moving existing members to a new price is owner-only on the server. */}
+                    {isOwner && options.length > 0 && (m.activeMemberCount ?? 0) > 0 && (
                       <button
                         onClick={() => setReviewing({ id: m.id, options })}
                         title="See what every current subscriber pays, and move them onto the plan's price"
@@ -337,12 +365,14 @@ export default function MembershipsPage() {
                         Member prices
                       </button>
                     )}
-                    <button onClick={() => handleToggleActive(m)} className="text-xs text-text-muted hover:text-text-primary px-2 py-1 rounded hover:bg-app-bg">
-                      {m.active ? "Deactivate" : "Activate"}
-                    </button>
-                    <button onClick={() => setEditing(m)} className="text-xs text-text-muted hover:text-text-primary px-2 py-1 rounded hover:bg-app-bg">Edit</button>
-                    <button onClick={() => handleDuplicate(m.id)} className="text-xs text-text-muted hover:text-text-primary px-2 py-1 rounded hover:bg-app-bg">Duplicate</button>
-                    <button onClick={() => handleDelete(m.id)} className="text-xs text-red-600 hover:bg-red-50 px-2 py-1 rounded">Delete</button>
+                    {can("archive") && (
+                      <button onClick={() => handleToggleActive(m)} className="text-xs text-text-muted hover:text-text-primary px-2 py-1 rounded hover:bg-app-bg">
+                        {m.active ? "Deactivate" : "Activate"}
+                      </button>
+                    )}
+                    {can("edit") && <button onClick={() => setEditing(m)} className="text-xs text-text-muted hover:text-text-primary px-2 py-1 rounded hover:bg-app-bg">Edit</button>}
+                    {can("duplicate") && <button onClick={() => handleDuplicate(m.id)} className="text-xs text-text-muted hover:text-text-primary px-2 py-1 rounded hover:bg-app-bg">Duplicate</button>}
+                    {can("delete") && <button onClick={() => handleDelete(m.id)} className="text-xs text-red-600 hover:bg-red-50 px-2 py-1 rounded">Delete</button>}
                   </div>
                 </div>
               </div>
@@ -448,7 +478,7 @@ export default function MembershipsPage() {
         />
       )}
 
-      {(showAdd || editing) && (
+      {(showAdd || editing) && (editing ? can("edit") : can("create")) && (
         <MembershipModal
           membership={editing}
           trialConfig={freeTrial?.config ?? null}

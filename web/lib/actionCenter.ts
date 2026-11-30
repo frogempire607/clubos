@@ -138,7 +138,7 @@ export async function getActionCenter(session: Sess): Promise<ActionCenterResult
 
   // ── B10 slice 3: rental / party bookings waiting on staff ───────────────
   probe(
-    can("events", "view"),
+    can("store", "view"),
     () => prisma.productBooking.count({ where: { clubId, status: "PENDING" } }),
     {
       kind: "PRODUCT_BOOKINGS_PENDING",

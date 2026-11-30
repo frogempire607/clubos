@@ -4,7 +4,7 @@ import { formatZodError } from "@/lib/zodErrors";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { requirePermissionLive } from "@/lib/apiGuard";
+import { requireStoreAccess } from "@/lib/apiGuard";
 import Stripe from "stripe";
 import { stripe } from "@/lib/stripe";
 import { resolveStaffDiscount, quotePayment } from "@/lib/staffPayments";
@@ -30,7 +30,9 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
   const params = await context.params;
   const session = await getServerSession(authOptions);
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const denied = await requirePermissionLive(session, "finances", "edit");
+  // Store & products: edit. The money still lands in Financials exactly as
+  // before (recordProductMoney / the Stripe webhook) — only who may sell moved.
+  const denied = await requireStoreAccess(session, "sell");
   if (denied) return denied;
 
   const product = await prisma.product.findFirst({
