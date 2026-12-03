@@ -7,7 +7,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Mail } from "lucide-react";
+import { Mail, Clock, PenSquare } from "lucide-react";
 import { batchStateLabel, type BatchState } from "@/lib/emailResults";
 import PageHeader from "@/components/PageHeader";
 
@@ -41,9 +41,40 @@ const TONE: Record<BatchState, string> = {
   NOTHING_SENT: "bg-app-bg text-text-muted border-app-border",
 };
 
+interface Scheduled {
+  id: string;
+  subject: string;
+  scheduledFor: string | null;
+  recipientLabel: string | null;
+  recipientCount: number | null;
+  scheduledByName: string | null;
+}
+
 export default function EmailResultsListPage() {
   const [batches, setBatches] = useState<Batch[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [scheduled, setScheduled] = useState<Scheduled[]>([]);
+  const [unscheduling, setUnscheduling] = useState<string | null>(null);
+  const [schedErr, setSchedErr] = useState<string | null>(null);
+
+  const loadScheduled = () => {
+    // Senders without the bulk permission get a 403 here; they simply see no
+    // scheduled section.
+    fetch("/api/emails/scheduled")
+      .then(async (r) => (r.ok ? r.json() : { scheduled: [] }))
+      .then((d) => setScheduled(Array.isArray(d.scheduled) ? d.scheduled : []))
+      .catch(() => setScheduled([]));
+  };
+  useEffect(loadScheduled, []);
+
+  const unschedule = async (id: string) => {
+    setUnscheduling(id);
+    setSchedErr(null);
+    const r = await fetch(`/api/emails/scheduled/${encodeURIComponent(id)}`, { method: "POST" });
+    setUnscheduling(null);
+    if (!r.ok) setSchedErr((await r.json().catch(() => ({}))).error ?? "Could not change that send.");
+    loadScheduled();
+  };
 
   useEffect(() => {
     fetch("/api/emails/batches")
@@ -60,12 +91,49 @@ export default function EmailResultsListPage() {
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-5xl">
       <PageHeader
-        title="Email sends"
+        title="Sent"
         description={<>
-        Every batch you have sent — from the Members tab, from announcements, or from a price change —
-        with what actually happened to each one.
+        Emails waiting to go out, and every batch already sent — from New email, the Members tab,
+        announcements, or a price change — with what actually happened to each one.
         </>}
+        actions={
+          <Link href="/dashboard/communication/email/new" className="inline-flex items-center gap-1.5 text-sm px-3 py-2 rounded-lg bg-brand text-white hover:bg-brand-hover font-medium">
+            <PenSquare className="h-4 w-4" /> New email
+          </Link>
+        }
       />
+
+      {scheduled.length > 0 && (
+        <section className="mb-6" aria-labelledby="scheduled-h">
+          <h2 id="scheduled-h" className="text-sm font-semibold text-text-primary mb-2 flex items-center gap-1.5">
+            <Clock className="h-4 w-4" /> Scheduled
+          </h2>
+          {schedErr && <p className="text-sm text-red-700 mb-2">{schedErr}</p>}
+          <div className="space-y-2">
+            {scheduled.map((a) => (
+              <div key={a.id} className="bg-surface border border-app-border rounded-xl p-4 flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-text-primary truncate">{a.subject}</div>
+                  <div className="text-xs text-text-muted">
+                    {a.scheduledFor ? `Sends ${new Date(a.scheduledFor).toLocaleString()}` : "Scheduled"}
+                    {a.recipientLabel && <> · to {a.recipientLabel}</>}
+                    {typeof a.recipientCount === "number" && <> · about {a.recipientCount}</>}
+                    {a.scheduledByName && <> · by {a.scheduledByName}</>}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={unscheduling === a.id}
+                  onClick={() => unschedule(a.id)}
+                  className="text-xs px-3 py-1.5 rounded-lg border border-app-border hover:bg-app-bg disabled:opacity-50 shrink-0"
+                >
+                  {unscheduling === a.id ? "…" : "Cancel and move to Drafts"}
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {!batches ? (
         <div className="text-sm text-text-muted">Loading…</div>
@@ -76,7 +144,7 @@ export default function EmailResultsListPage() {
           </div>
           <div className="text-sm font-medium text-text-primary mb-1">No email sends yet</div>
           <div className="text-sm text-text-muted">
-            Select members on the Members tab and choose Email, or send an announcement.
+            Use New email to write to an event, a class, a plan or the whole club.
           </div>
         </div>
       ) : (

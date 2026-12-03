@@ -1,0 +1,117 @@
+{
+  "stock: GENERAL_ANNOUNCEMENT": {
+    "html": "e656e0e726a36375925319a2d400ef16d789abff3e8b7ac9d6b2827e3875d82f",
+    "text": "15166b947d4f938952aeb35b490283774ec2e372d74b92bafdeb1473e4f98e76",
+    "bytes": 4968
+  },
+  "stock: PRACTICE_CANCELLATION": {
+    "html": "46ab29f259c2c57b25ce7717dd0521cf0a7fc673240f03cb2655ec33381397e1",
+    "text": "afc726d3a27854ca0c5de1fdcea6dcf075c070dcae104ab453505c5166354417",
+    "bytes": 5000
+  },
+  "stock: SCHEDULE_CHANGE": {
+    "html": "e5962f2eca44cf4520b8a92e565f4892d1540aff1e20b1364135a31556bbe78b",
+    "text": "44a616e0575e022aba2788af7642ade781fb64fcf4f39127d67bb391a7886684",
+    "bytes": 5555
+  },
+  "stock: EVENT_REGISTRATION": {
+    "html": "b0d4eadaa674620288416ce8e82ba2c037df02acb261a3968d982b845abc352d",
+    "text": "7f551ace704cd663481c443bdf3af951d50ebb7bd6ce94d726b57b6a838e257e",
+    "bytes": 5984
+  },
+  "stock: CAMP_PROMOTION": {
+    "html": "c031ae930863dafd6b86fe46682758501e95f37c4c9bb481f53f324f64d779cc",
+    "text": "611ac7672797cc6bc928037163e7187ae1e5546a751129bd45933b32a78dd576",
+    "bytes": 6057
+  },
+  "stock: MEMBERSHIP_EXPIRATION": {
+    "html": "e804053de1d388f1eeb3cb6d357275a7b1df00763d46c01e39592d29ca8b8c47",
+    "text": "1f5a4b8a7f45365e3ef7d4989badc45caf806546fd471a0374a38d98a7b82bff",
+    "bytes": 6025
+  },
+  "stock: PAYMENT_REMINDER": {
+    "html": "246f22aeb5eecbf5481676db97335f4290034a6669e0ad1f74909b6b92677b01",
+    "text": "1051d256599bd2916f103f9a0f25759f563e5049f6741e977b40dbf35d4731d8",
+    "bytes": 6048
+  },
+  "stock: MIGRATION_INVITATION": {
+    "html": "70d8cbd49a6845b7a744c2296c225995eba0485a1d327a5438acdd2a19c29f6e",
+    "text": "242b6f638d892dca271ce724d1786d5084f96a24b2907f832c539696f39af26f",
+    "bytes": 6072
+  },
+  "stock: WELCOME_EMAIL": {
+    "html": "ee35e22899576c46a8f99dc4a36976a7ddb82d91a22b264565767054069307d0",
+    "text": "72b063aed9132658b05978151f9f4b358de8aadfdf0b3a494bc1a0502a39dace",
+    "bytes": 5620
+  },
+  "stock: FREE_TRIAL_FOLLOWUP": {
+    "html": "54dafde38ccd80aa2c31e80a97eb18e4e0830659d8d845c7cb726525f1fb594f",
+    "text": "2f0e15a48bdc345351e1902caa6ce9af3400e13c4c31d046313add7dc30d803e",
+    "bytes": 6019
+  },
+  "stock: WEATHER_CLOSURE": {
+    "html": "53df85ecf680ed28b7430649bff8332a6610d1d71860e6906cb666921dc8adc7",
+    "text": "28115625be3f45b259be032657cb37f868eb37df5c6cedead64703127a334f78",
+    "bytes": 4977
+  },
+  "stock: TOURNAMENT_INFORMATION": {
+    "html": "648d97c0e239aa7723da9a6211c4680891b33cb0d4e6c760f73822a2f50029ed",
+    "text": "d9704206b4c40f315b478feceada6cdfa861a10023190ba02fc536f4040bc16f",
+    "bytes": 5631
+  },
+  "stock: FUNDRAISING_ANNOUNCEMENT": {
+    "html": "381e474251f0de5fb5c19aaa48e16d26a62eb5c469c973b3aee2311526f47c55",
+    "text": "c335bc31414acd6a7df922c18189d14499390d24f747ea874f8fa9013ffff8d1",
+    "bytes": 5991
+  },
+  "stock: BLANK": {
+    "html": "2570e0b678ea6c6ca751df2bfeb0c43814dc6bcced2e0c94e53f869d087d9c49",
+    "text": "18976376043eebe5acf19dd24e536b6112a81870ce57b7c306e48e590cb45f32",
+    "bytes": 4175
+  },
+  "template: general announcement (run with \\n)": {
+    "html": "e656e0e726a36375925319a2d400ef16d789abff3e8b7ac9d6b2827e3875d82f",
+    "text": "15166b947d4f938952aeb35b490283774ec2e372d74b92bafdeb1473e4f98e76",
+    "bytes": 4968
+  },
+  "template: numbered list + button": {
+    "html": "394029ed666dce1cc49f2358eef9bba0c960744041e307ae14efdeca59de4115",
+    "text": "cce05008433e334b2984be82dca907c39a90c005a2f2c2b7043680359ada74e7",
+    "bytes": 6165
+  },
+  "template: custom, one long paragraph, contact without address": {
+    "html": "c26448b88f4e7ee4ca1e9f713dbeb1853f41677294c96a3585d49147f59b9841",
+    "text": "e3ed74d591745c7d3c17ba245f70a265ddc2583c4c2feb433b31fa23b2e2c827",
+    "bytes": 4645
+  },
+  "draft 1: bold runs, paragraphs with no align key": {
+    "html": "1a47975270758c25bad8207177e69733566a361deb22db9aee6a74e848718ca8",
+    "text": "c3c2f9d3e6504580b8b0968b50ea4389a165fed67a23dbbcb879bc5f09b2d6aa",
+    "bytes": 5953
+  },
+  "draft 2: h3 without align, bulleted + numbered lists with bold, zero-width spaces, logo at end": {
+    "html": "411c7e6ee8bebc3cc9319be81734b6e2402af921f5aabc417e548fa2581fc508",
+    "text": "e3aef78bee082b90a8ff0b08307e2607e6bdc39df12bddb10aaea93d028defe7",
+    "bytes": 6939
+  },
+  "draft 3: link runs, emoji, bold-before-link": {
+    "html": "6f450c8bcab8a9714b4482547e8f20a03adac0f4438cabf5a97b5991994c970c",
+    "text": "d729e84d12a016a87b3d30cb17e97d4f4cd9526b3d7c6ebace70233ad75070d9",
+    "bytes": 6331
+  },
+  "draft 4: h2 headings without align, several bulleted lists": {
+    "html": "41e1f96b09e3a561829fb23e12081bd370a415cf5c83e351df208d43dbd57657",
+    "text": "0c84a64d2090091e24b12dc33837a464577108ec237a8768c23ec18978e03460",
+    "bytes": 6394
+  },
+  "every block type, every optional field": {
+    "html": "dd3cb2f537fcb641af909ed839f334c9aab04c538d6b4df77951a9f2d2ef4bef",
+    "text": "aa491cc6ed81353ada8dca23db0021c7e0e29a40080628f4a0f38e27d967c7ac",
+    "bytes": 13753
+  },
+  "empty body": {
+    "html": "82e1db9cc985e20dd2b3596d1d6a3b135bf249add101942ef54b9ea98f8aab52",
+    "text": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 2687
+  }
+}

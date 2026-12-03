@@ -9,6 +9,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { requirePermission, requireMessagesSubScope } from "@/lib/apiGuard";
 import { parseAudienceFilter, evaluateAudience } from "@/lib/audienceFilters";
+import { readStoredPick } from "@/lib/emailRecipientPick";
 import { STATUS_RULE_INCOMPLETE, audienceSaveProblem } from "@/lib/audienceRules";
 
 const patchSchema = z.object({
@@ -59,6 +60,17 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   if (data.name !== undefined) updates.name = data.name;
   if (data.description !== undefined) updates.description = data.description;
   if (data.archived !== undefined) updates.archivedAt = data.archived ? new Date() : null;
+
+  // An audience saved from New email stores a recipient pick (an event's
+  // registrants, a class, staff…) that the rule editor cannot express.
+  // Re-parsing it here would drop the pick and leave an audience that
+  // reaches nobody, so its "who" is changed by picking again there.
+  if ((data.filters !== undefined || data.isDynamic !== undefined) && readStoredPick(existing.filters)) {
+    return NextResponse.json(
+      { error: "This audience was saved from New email. You can rename or archive it here; to change who is in it, pick again on New email and save a new audience.", code: "PICK_AUDIENCE" },
+      { status: 409 },
+    );
+  }
 
   if (data.filters !== undefined || data.isDynamic !== undefined) {
     const filter = parseAudienceFilter(data.filters ?? existing.filters);

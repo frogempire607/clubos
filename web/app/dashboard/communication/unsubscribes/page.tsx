@@ -99,7 +99,7 @@ export default function UnsubscribesPage() {
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-5xl">
       <div className="mb-6">
-        <Link href="/dashboard/communication/campaigns" className="inline-flex items-center gap-1 text-sm text-text-muted hover:text-text-primary">
+        <Link href="/dashboard/communication/results" className="inline-flex items-center gap-1 text-sm text-text-muted hover:text-text-primary">
           <ArrowLeft className="h-3.5 w-3.5" strokeWidth={2} /> Communications
         </Link>
       </div>

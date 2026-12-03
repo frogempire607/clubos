@@ -315,8 +315,18 @@ export const GATED = [
   ["scripts/coach-removed-notice-tests.ts"],
   ["scripts/staff-review-role-tests.ts"],
   // communication, reports, nav, platform
+  // Email canvas editor (2026-12-03): every stored body converts to the
+  // editor and back unchanged, the renderer's bytes for every existing
+  // template are identical before and after, markdown shortcuts, moving a
+  // block (and undoing it), pasting an image, an unknown block surviving,
+  // and the composer around it (image-setting notice by role, link box,
+  // insert menu, real-renderer preview).
+  ["scripts/email-doc-tests.ts"],
+  ["scripts/email-editor-tests.ts"],
+  ["scripts/email-composer-tests.ts", RENDER],
   ["scripts/email-drafts-tests.ts"],
   ["scripts/email-recipients-tests.ts"],
+  ["scripts/email-recipient-pick-tests.ts"],
   ["scripts/email-results-tests.ts"],
   ["scripts/send-path-tests.ts"],
   ["scripts/personalization-catalog-tests.ts"],

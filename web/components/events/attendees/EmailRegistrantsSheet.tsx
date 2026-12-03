@@ -8,7 +8,9 @@
 // email path, so the unsubscribe list applies.
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import Sheet from "@/components/Sheet";
+import { newEmailHref } from "@/lib/emailRecipientPick";
 import { useSingleFlight } from "@/lib/useSingleFlight";
 
 type Audience = "all" | "paid";
@@ -131,6 +133,13 @@ export default function EmailRegistrantsSheet({
         <span className="text-[12px] font-semibold text-text-primary">Message</span>
         <textarea className={`${field} mt-1`} rows={7} value={message} maxLength={10000} onChange={(e) => setMessage(e.target.value)} placeholder="Doors open at 7:30. Park behind the building." />
       </label>
+      <p className="mt-3 text-[13px] text-text-muted">
+        Want images, buttons or a schedule for later?{" "}
+        <Link href={newEmailHref({ kind: "event", eventId, status: audience })} className="font-semibold text-brand hover:underline">
+          Write it on New email
+        </Link>
+        {" "}— this event&apos;s registrants are filled in for you.
+      </p>
       <p className="mt-2 text-[12.5px] text-text-muted">Sent from your club&apos;s email name with your logo, contact details and an unsubscribe link. Anyone who has unsubscribed from club emails is skipped.</p>
       {err && <p className="mt-2 text-[13px] text-danger-text" role="alert">{err}</p>}
     </Sheet>

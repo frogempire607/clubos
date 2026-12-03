@@ -141,7 +141,9 @@ function renderBlock(b: EmailBlock, ctx: EmailRenderContext, accent: string): st
     case "paragraph":
       return renderParagraph(b.runs, b.align);
     case "list":
-      return renderList(b.style, b.items);
+      return renderList(b.style, b.items, b.indents);
+    case "quote":
+      return renderQuote(b.runs, b.align);
     case "button":
       return renderButton(b.text, b.href, b.align, resolveButtonColor(b.color, accent));
     case "image":
@@ -168,10 +170,41 @@ function renderParagraph(runs: InlineRun[], align?: string): string {
   return `<mj-text padding="8px 28px" align="${escapeAttr(align ?? "left")}">${html}</mj-text>`;
 }
 
-function renderList(style: "bulleted" | "numbered", items: InlineRun[][]): string {
+function renderList(style: "bulleted" | "numbered", items: InlineRun[][], indents?: number[]): string {
   const tag = style === "numbered" ? "ol" : "ul";
-  const lis = items.map((runs) => `<li style="margin:4px 0">${runs.map(renderRun).join("")}</li>`).join("");
-  return `<mj-text padding="8px 28px"><${tag} style="margin:0;padding-left:20px;color:${CHARCOAL};font-size:15px;line-height:1.55">${lis}</${tag}></mj-text>`;
+  const listStyle = `margin:0;padding-left:20px;color:${CHARCOAL};font-size:15px;line-height:1.55`;
+  // A flat list — every list stored before nesting existed — takes the
+  // original path, so its bytes cannot change.
+  if (!indents || !indents.some((d) => d > 0)) {
+    const lis = items.map((runs) => `<li style="margin:4px 0">${runs.map(renderRun).join("")}</li>`).join("");
+    return `<mj-text padding="8px 28px"><${tag} style="${listStyle}">${lis}</${tag}></mj-text>`;
+  }
+  // Nested: each deeper run of items becomes a list inside the previous <li>.
+  let html = `<${tag} style="${listStyle}">`;
+  let depth = 0;
+  let open = false; // an <li> at the current depth is still open
+  for (let i = 0; i < items.length; i++) {
+    const want = Math.max(0, Math.min(indents[i] ?? 0, depth + 1));
+    if (want > depth) {
+      html += `<${tag} style="margin:4px 0 0 0;padding-left:20px">`;
+      depth = want;
+      open = false;
+    } else {
+      if (open) html += "</li>";
+      while (depth > want) { html += `</${tag}></li>`; depth--; }
+    }
+    html += `<li style="margin:4px 0">${items[i].map(renderRun).join("")}`;
+    open = true;
+  }
+  if (open) html += "</li>";
+  while (depth > 0) { html += `</${tag}></li>`; depth--; }
+  html += `</${tag}>`;
+  return `<mj-text padding="8px 28px">${html}</mj-text>`;
+}
+
+function renderQuote(runs: InlineRun[], align?: string): string {
+  const html = runs.map(renderRun).join("").replace(/\n/g, "<br />");
+  return `<mj-text padding="8px 28px" align="${escapeAttr(align ?? "left")}"><div style="border-left:3px solid ${BORDER};padding:4px 0 4px 14px;color:${MUTED};font-style:italic">${html}</div></mj-text>`;
 }
 
 function renderButton(text: string, href: string, align: string | undefined, color: string): string {
@@ -265,6 +298,10 @@ function renderRun(r: InlineRun): string {
   if (r.bold) styles.push("font-weight:600");
   if (r.italic) styles.push("font-style:italic");
   if (r.underline) styles.push("text-decoration:underline");
+  // Optional palette colour (2026-12). Validated here too: a run is user
+  // input, and only a plain #rrggbb may reach a style attribute.
+  const color = normalizeColor(r.color);
+  if (color) styles.push(`color:${color}`);
   const styleAttr = styles.length ? ` style="${styles.join(";")}"` : "";
   if (r.kind === "link") {
     return `<a href="${escapeAttr(r.href)}"${styleAttr}>${escapeHtml(r.text)}</a>`;

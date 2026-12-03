@@ -8,8 +8,7 @@ import { requirePermission } from "@/lib/apiGuard";
 import { validateEmailBlocks, blocksToPlainText } from "@/lib/emailBlocks";
 import { renderEmail } from "@/lib/emailRender";
 import { sendClubEmail } from "@/lib/sendClubEmail";
-import { publicClubLogoUrl } from "@/lib/clubLogo";
-import { resolvePostalAddressLines } from "@/lib/emailPostalAddress";
+import { CLUB_RENDER_SELECT, clubRenderContext } from "@/lib/emailRenderContext";
 import { rateLimit, rateLimitedResponse } from "@/lib/ratelimit";
 
 // POST /api/emails/test-send
@@ -85,36 +84,13 @@ export async function POST(req: Request) {
 
   const club = await prisma.club.findUnique({
     where: { id: session.user.clubId },
-    select: {
-      id: true, name: true, primaryColor: true, timezone: true,
-      contactEmail: true, contactPhone: true, websiteUrl: true,
-      publicEmail: true, publicPhone: true,
-      mailingAddress: true, mailingAddress2: true, mailingCity: true,
-      mailingState: true, mailingZip: true, mailingCountry: true,
-      logoUrl: true, emailFromName: true, emailReplyTo: true,
-    },
+    select: CLUB_RENDER_SELECT,
   });
   if (!club) return NextResponse.json({ error: "Club not found." }, { status: 404 });
 
-  const rendered = await renderEmail(blocksResult.blocks, {
-    clubName: club.name,
-    clubLogoUrl: publicClubLogoUrl(club.id, club.logoUrl),
-    clubContact: {
-      // Same public-first / contact-fallback as the bulk path so what an
-      // owner sees in a test send exactly matches what members receive.
-      email: club.publicEmail ?? club.contactEmail,
-      phone: club.publicPhone ?? club.contactPhone,
-      website: club.websiteUrl,
-      address: null, // renderContact fills this from club mailing* below
-    },
-    club,
-    // A test send never gets a real unsubscribe URL — it's not marketing
-    // to the caller. Omit so the marketing footer just shows the postal
-    // address without a self-unsubscribe link the tester would trip on.
-    unsubscribeUrl: null,
-    postalAddress: resolvePostalAddressLines(club),
-    accentColor: club.primaryColor,
-  });
+  // Same context the live preview uses (lib/emailRenderContext.ts): no
+  // unsubscribe link — a test send is not marketing to the tester.
+  const rendered = await renderEmail(blocksResult.blocks, clubRenderContext(club));
 
   // Prefix the subject so the tester can distinguish this from a real
   // announcement in their own inbox — critical when an owner sends

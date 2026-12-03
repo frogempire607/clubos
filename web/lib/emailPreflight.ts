@@ -208,7 +208,7 @@ export function runPreflight(input: PreflightInput): PreflightIssue[] {
 function hasRenderedContent(blocks: EmailBlock[]): boolean {
   for (const b of blocks) {
     if (b.type === "heading" && b.text.trim()) return true;
-    if (b.type === "paragraph" && b.runs.some((r) => r.text.trim())) return true;
+    if ((b.type === "paragraph" || b.type === "quote") && b.runs.some((r) => r.text.trim())) return true;
     if (b.type === "list" && b.items.length) return true;
     if (b.type === "button" && b.text.trim()) return true;
     if (b.type === "image") return true;

@@ -8,6 +8,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { requirePermission, requireMessagesSubScope } from "@/lib/apiGuard";
 import { readPickedAudience, draftIsEditable, notEditableReason } from "@/lib/emailDrafts";
+import { readStoredPick, readStoredPickDisplay } from "@/lib/emailRecipientPick";
 
 async function guard() {
   const session = await getServerSession(authOptions);
@@ -32,6 +33,31 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
     },
   });
   if (!row) return NextResponse.json({ error: "Draft not found." }, { status: 404 });
+
+  // A New-email draft stores a recipient pick; it reopens on that page.
+  const pick = readStoredPick(row.audienceFilters);
+  if (pick) {
+    const display = readStoredPickDisplay(row.audienceFilters);
+    return NextResponse.json({
+      draft: {
+        id: row.id,
+        subject: row.title === "Untitled draft" ? "" : row.title,
+        previewText: row.previewText ?? "",
+        blocks: Array.isArray(row.bodyJson) ? row.bodyJson : [],
+        mode: row.householdMode,
+        pick,
+        pickLabel: display.label,
+        memberIds: [],
+        droppedMemberCount: 0,
+        fromName: row.fromName,
+        replyTo: row.replyTo,
+        status: row.status,
+        editable: draftIsEditable(row.status),
+        notEditableReason: draftIsEditable(row.status) ? null : notEditableReason(row.status),
+        savedAt: row.updatedAt,
+      },
+    });
+  }
 
   const memberIds = readPickedAudience(row.audienceFilters);
   if (!memberIds) {

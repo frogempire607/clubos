@@ -529,3 +529,41 @@ body {
     min-height: 44px;
   }
 }
+
+/* ── Email canvas editor (components/emails/EmailCanvasEditor.tsx) ──────────
+   Looks like the email it produces: same sizes as lib/emailRender.ts, so
+   what someone types is roughly what lands in an inbox. The real preview
+   beside it is the exact one. */
+.email-canvas {
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--color-text);
+  min-height: 280px;
+  word-wrap: break-word;
+}
+/* Spacing BETWEEN top-level blocks only (Tailwind's preflight zeroes the
+   rest). A rule like ".email-canvas p { margin: 0 }" would out-rank this one
+   — universal selectors add no specificity — and run paragraphs together. */
+.email-canvas p { min-height: 1.6em; }
+.email-canvas > * + * { margin-top: 0.75em; }
+.email-canvas h1 { font-size: 28px; font-weight: 700; line-height: 1.25; margin: 0.4em 0 0.2em; }
+.email-canvas h2 { font-size: 22px; font-weight: 700; line-height: 1.3; margin: 0.4em 0 0.2em; }
+.email-canvas h3 { font-size: 18px; font-weight: 600; line-height: 1.35; margin: 0.3em 0 0.15em; }
+.email-canvas ul, .email-canvas ol { padding-left: 1.5em; margin: 0; }
+.email-canvas ul { list-style: disc; }
+.email-canvas ol { list-style: decimal; }
+.email-canvas ul ul { list-style: circle; }
+.email-canvas ol ol { list-style: lower-alpha; }
+.email-canvas li > p { margin: 0; }
+.email-canvas blockquote { border-left: 3px solid var(--color-border); padding-left: 14px; color: var(--color-muted); }
+.email-canvas hr { border: 0; border-top: 1px solid var(--color-border); margin: 1em 0; }
+.email-canvas a { color: #6D5DF6; text-decoration: underline; }
+.email-canvas .ProseMirror-selectednode { outline: none; }
+.email-canvas hr.ProseMirror-selectednode { border-top-color: #6D5DF6; border-top-width: 2px; }
+.email-canvas .ProseMirror-gapcursor { position: relative; }
+.email-canvas .ProseMirror-gapcursor:after {
+  content: ""; display: block; position: absolute; top: -2px; width: 20px;
+  border-top: 2px solid var(--color-text); animation: email-canvas-blink 1.1s steps(2, start) infinite;
+}
+@keyframes email-canvas-blink { to { visibility: hidden; } }
+.email-canvas .ProseMirror-dropcursor, .ProseMirror-dropcursor { background: #6D5DF6; }

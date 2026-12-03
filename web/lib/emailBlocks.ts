@@ -28,7 +28,8 @@ export type EmailBlock =
   | DividerBlock
   | SpacerBlock
   | ContactBlock
-  | LogoBlock;
+  | LogoBlock
+  | QuoteBlock;
 
 export interface HeadingBlock {
   type: "heading";
@@ -44,14 +45,29 @@ export interface ParagraphBlock {
   align?: EmailAlign;
 }
 
+// `color` (2026-12 canvas editor) is optional and additive: a #rrggbb text
+// colour from the editor's palette. A run without it renders exactly as it
+// always did.
 export type InlineRun =
-  | { kind: "text"; text: string; bold?: boolean; italic?: boolean; underline?: boolean }
-  | { kind: "link"; text: string; href: string; bold?: boolean; italic?: boolean; underline?: boolean };
+  | { kind: "text"; text: string; bold?: boolean; italic?: boolean; underline?: boolean; color?: string }
+  | { kind: "link"; text: string; href: string; bold?: boolean; italic?: boolean; underline?: boolean; color?: string };
 
 export interface ListBlock {
   type: "list";
   style: EmailListStyle;
   items: InlineRun[][]; // one array of runs per <li>
+  // Optional nesting depth per item (Tab / Shift+Tab in the editor), parallel
+  // to `items`. Absent, or all zero, means a flat list — every list stored
+  // before 2026-12 — and renders byte-for-byte as before.
+  indents?: number[];
+}
+
+// A pulled-out quote (2026-12 canvas editor, "> " or /quote). Same inline
+// vocabulary as a paragraph; "\n" in a run is a line break.
+export interface QuoteBlock {
+  type: "quote";
+  runs: InlineRun[];
+  align?: EmailAlign;
 }
 
 export interface ButtonBlock {
@@ -148,6 +164,7 @@ export function validateEmailBlocks(input: unknown): {
       case "spacer":
       case "contact":
       case "logo":
+      case "quote":
         // Trust the shape at DB write time; the renderer will still coerce
         // missing fields to safe defaults. The block validator is a
         // TYPE gate, not a semantic gate.
@@ -181,9 +198,13 @@ export function blocksToPlainText(blocks: EmailBlock[]): string {
       case "list":
         for (let i = 0; i < b.items.length; i++) {
           const prefix = b.style === "numbered" ? `${i + 1}. ` : "• ";
-          lines.push(`${prefix}${runsToText(b.items[i])}`);
+          const depth = b.indents?.[i] ?? 0;
+          lines.push(`${"  ".repeat(depth > 0 ? depth : 0)}${prefix}${runsToText(b.items[i])}`);
         }
         lines.push("");
+        break;
+      case "quote":
+        lines.push(runsToText(b.runs).split("\n").map((l) => `> ${l}`).join("\n"), "");
         break;
       case "button":
         lines.push(`${b.text}: ${b.href}`, "");

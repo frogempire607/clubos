@@ -97,6 +97,7 @@ function interpolateBlock(b: EmailBlock, values: Partial<Record<string, string>>
     case "heading": return { ...b, text: interpolateString(b.text, values) };
     case "paragraph": return { ...b, runs: interpolateRuns(b.runs, values) };
     case "list": return { ...b, items: b.items.map((runs) => interpolateRuns(runs, values)) };
+    case "quote": return { ...b, runs: interpolateRuns(b.runs, values) };
     case "button": return { ...b, text: interpolateString(b.text, values), href: interpolateString(b.href, values) };
     case "image": return { ...b, alt: interpolateString(b.alt, values), src: interpolateString(b.src, values), href: b.href ? interpolateString(b.href, values) : b.href };
     case "divider":
@@ -125,7 +126,8 @@ export function extractTokensFromBlocks(blocks: EmailBlock[]): string[] {
   for (const b of blocks) {
     switch (b.type) {
       case "heading": collect(b.text); break;
-      case "paragraph": b.runs.forEach((r) => { collect(r.text); if (r.kind === "link") collect(r.href); }); break;
+      case "paragraph":
+      case "quote": b.runs.forEach((r) => { collect(r.text); if (r.kind === "link") collect(r.href); }); break;
       case "list": b.items.forEach((runs) => runs.forEach((r) => { collect(r.text); if (r.kind === "link") collect(r.href); })); break;
       case "button": collect(b.text); collect(b.href); break;
       case "image": collect(b.alt); collect(b.src); if (b.href) collect(b.href); break;
