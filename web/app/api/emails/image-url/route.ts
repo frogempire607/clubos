@@ -6,6 +6,7 @@ import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { buildEmailImageUrl, isEmailImageSigningConfigured } from "@/lib/emailImages";
 import { requireStaff } from "@/lib/apiGuard";
+import { imageSetupStatus } from "@/lib/emailImageSetup";
 
 // POST /api/emails/image-url
 //
@@ -18,6 +19,17 @@ import { requireStaff } from "@/lib/apiGuard";
 // Auth: session-required + club-scoped. Only IMAGE-kind files. The signing
 // itself is done server-side so the secret never touches the browser.
 
+// GET /api/emails/image-url — can images be embedded right now, and what
+// to tell this person if not. The composer asks once when it opens, so the
+// notice shows BEFORE someone drags an image in, not after.
+export async function GET() {
+  const session = await getServerSession(authOptions);
+  if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const staffOnly = requireStaff(session);
+  if (staffOnly) return staffOnly;
+  return NextResponse.json(imageSetupStatus(isEmailImageSigningConfigured(), session.user.role));
+}
+
 const schema = z.object({
   fileId: z.string().min(1),
 });
@@ -29,8 +41,11 @@ export async function POST(req: Request) {
   if (staffOnly) return staffOnly;
 
   if (!isEmailImageSigningConfigured()) {
+    // Never name the setting to staff — they cannot change it. The owner
+    // gets the exact steps (see lib/emailImageSetup.ts).
+    const status = imageSetupStatus(false, session.user.role);
     return NextResponse.json(
-      { error: "Email image signing is not configured. Set EMAIL_IMAGE_SECRET before embedding images in email." },
+      { error: status.message, code: "IMAGES_NOT_CONFIGURED", setup: status },
       { status: 503 },
     );
   }
