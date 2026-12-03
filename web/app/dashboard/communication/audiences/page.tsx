@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { newEmailHref, readStoredPick } from "@/lib/emailRecipientPick";
 import { ArrowLeft, Plus, Save, X, Trash2, Users, RefreshCw } from "lucide-react";
 import type { AudienceFilter, AudienceRule, Op } from "@/lib/audienceFilters";
 import { audienceSaveProblem } from "@/lib/audienceRules";
@@ -101,7 +102,7 @@ export default function AudiencesPage() {
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-6xl">
       <div className="mb-6">
-        <Link href="/dashboard/communication/campaigns" className="inline-flex items-center gap-1 text-sm text-text-muted hover:text-text-primary">
+        <Link href="/dashboard/communication/results" className="inline-flex items-center gap-1 text-sm text-text-muted hover:text-text-primary">
           <ArrowLeft className="h-3.5 w-3.5" strokeWidth={2} /> Communications
         </Link>
       </div>
@@ -152,6 +153,7 @@ export default function AudiencesPage() {
                     <span className={`text-[12px] px-1.5 py-0.5 rounded-full font-medium ${a.isDynamic ? "bg-lime-accent/20 text-charcoal" : "bg-app-bg text-text-muted"}`}>
                       {a.isDynamic ? "Dynamic" : "Static"}
                     </span>
+                    {readStoredPick(a.filters) && <span className="text-[12px] px-1.5 py-0.5 rounded-full bg-info-surface text-text-primary font-medium">Saved from New email</span>}
                     {a.archivedAt && <span className="text-[12px] px-1.5 py-0.5 rounded-full bg-app-bg text-text-muted">Archived</span>}
                   </div>
                   <p className="text-xs text-text-muted mt-1 line-clamp-2">{a.description || `${a.filters.rules?.length ?? 0} rules`}</p>
@@ -163,13 +165,25 @@ export default function AudiencesPage() {
                 <span>recipients{a.estimatedAt ? ` · last checked ${new Date(a.estimatedAt).toLocaleDateString()}` : ""}</span>
               </div>
               <div className="mt-auto flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setEditing(a)}
-                  className="text-xs px-2.5 py-1.5 rounded-md border border-app-border hover:bg-app-bg"
-                >
-                  Edit
-                </button>
+                {readStoredPick(a.filters) ? (
+                  // Its recipients are a New-email pick, not filter rules —
+                  // the rule editor can't show or change them (the API
+                  // refuses with PICK_AUDIENCE). Send from here instead.
+                  <Link
+                    href={newEmailHref({ kind: "audience", audienceId: a.id })}
+                    className="text-xs px-2.5 py-1.5 rounded-md border border-app-border hover:bg-app-bg"
+                  >
+                    Email them
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setEditing(a)}
+                    className="text-xs px-2.5 py-1.5 rounded-md border border-app-border hover:bg-app-bg"
+                  >
+                    Edit
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={async () => {

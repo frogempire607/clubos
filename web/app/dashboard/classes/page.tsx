@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { CalendarDays } from "lucide-react";
 import PageHeader from "@/components/PageHeader";
+import { newEmailHref } from "@/lib/emailRecipientPick";
 import { SkeletonList } from "@/components/LoadingSkeleton";
 import { todayLocalISO } from "@/lib/datetime";
 import { parseOptions, describeDays } from "@/lib/membershipOptions";
@@ -1044,6 +1045,13 @@ export default function ClassesPage() {
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2 justify-end">
+                          <Link
+                            href={newEmailHref({ kind: "class", classId: cls.id })}
+                            title={`Email the people who come to ${cls.name}`}
+                            className="text-xs text-text-muted hover:text-text-primary px-2 py-1 rounded hover:bg-app-bg"
+                          >
+                            Email
+                          </Link>
                           <button
                             onClick={() => setViewingSessions(cls)}
                             className="text-xs text-text-muted hover:text-text-primary px-2 py-1 rounded hover:bg-app-bg"

@@ -326,6 +326,7 @@ export const GATED = [
   ["scripts/email-composer-tests.ts", RENDER],
   ["scripts/email-drafts-tests.ts"],
   ["scripts/email-recipients-tests.ts"],
+  ["scripts/email-recipient-pick-tests.ts"],
   ["scripts/email-results-tests.ts"],
   ["scripts/send-path-tests.ts"],
   ["scripts/personalization-catalog-tests.ts"],

@@ -19,6 +19,7 @@ import {
   type MembershipOption,
 } from "@/lib/membershipOptions";
 import PageHeader from "@/components/PageHeader";
+import { newEmailHref } from "@/lib/emailRecipientPick";
 
 // The editor edits the SAME option shape the rest of the app reads. It used to
 // declare its own three-field type and rebuild options from scratch on every
@@ -341,6 +342,15 @@ export default function MembershipsPage() {
                       title={`Show the ${m.activeMemberCount} member${m.activeMemberCount === 1 ? "" : "s"} on ${m.name}`}
                     >
                       {m.activeMemberCount} member{m.activeMemberCount === 1 ? "" : "s"}
+                    </Link>
+                  ) : null}
+                  {(m.activeMemberCount ?? 0) > 0 ? (
+                    <Link
+                      href={newEmailHref({ kind: "membership", membershipId: m.id })}
+                      className="text-xs text-brand hover:underline ml-3 mr-auto"
+                      title={`Write an email to the members on ${m.name}`}
+                    >
+                      Email them
                     </Link>
                   ) : (
                     <span className="text-xs text-text-muted">No members</span>

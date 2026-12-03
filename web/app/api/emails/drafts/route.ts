@@ -22,6 +22,7 @@ import {
   notEditableReason,
   DRAFT_CHANNEL,
 } from "@/lib/emailDrafts";
+import { parseRecipientPick, readStoredPick, readStoredPickDisplay, storedPickAudience } from "@/lib/emailRecipientPick";
 
 const HOUSEHOLD_MODES = [
   "HOUSEHOLD", "PER_MEMBER", "PER_ATHLETE_PRIMARY", "ATHLETE_ONLY",
@@ -37,6 +38,11 @@ const schema = z.object({
   memberIds: z.array(z.string()).max(5000).default([]),
   fromName: z.string().max(120).optional().nullable(),
   replyTo: z.string().max(200).optional().nullable(),
+  // New email page: a recipient pick (an event's registrants, a class…)
+  // stored instead of a member list. Resolved again at send time.
+  pick: z.unknown().optional(),
+  pickLabel: z.string().max(300).optional().nullable(),
+  pickCount: z.number().int().min(0).optional().nullable(),
 });
 
 export async function GET() {
@@ -63,19 +69,22 @@ export async function GET() {
     },
   });
 
-  // Only hand-picked drafts belong here. A rule-driven announcement draft is
+  // Only hand-picked drafts (and New-email picks) belong here. A rule-driven announcement draft is
   // a different object and is edited on the Announcements page.
   const drafts = rows
     .map((r) => {
-      const memberIds = readPickedAudience(r.audienceFilters);
-      if (!memberIds) return null;
+      const pick = readStoredPick(r.audienceFilters);
+      const memberIds = pick ? null : readPickedAudience(r.audienceFilters);
+      if (!pick && !memberIds) return null;
+      const display = readStoredPickDisplay(r.audienceFilters);
       return {
         id: r.id,
         subject: r.title,
         title: draftTitle(r.title),
         previewText: r.previewText,
         mode: r.householdMode,
-        recipientCount: memberIds.length,
+        recipientCount: pick ? display.count : memberIds!.length,
+        recipientLabel: pick ? display.label : null,
         senderUserId: r.senderUserId,
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,
@@ -128,6 +137,11 @@ export async function POST(req: Request) {
   }
   const blocks = blocksResult.ok ? blocksResult.blocks : [];
 
+  // A pick that is present but malformed is refused — saving it would
+  // turn a real choice of recipients into "nobody" without a word.
+  const pick = data.pick === undefined || data.pick === null ? null : parseRecipientPick(data.pick);
+  if (data.pick != null && !pick) return NextResponse.json({ error: "Choose who should get this email." }, { status: 400 });
+
   const common = {
     title: data.subject.trim() || "Untitled draft",
     // The legacy plain-text column stays populated so anything reading the
@@ -136,7 +150,9 @@ export async function POST(req: Request) {
     bodyJson: blocks as object,
     previewText: data.previewText?.trim() || null,
     householdMode: data.mode,
-    audienceFilters: pickedAudience(data.memberIds) as object,
+    audienceFilters: (pick
+      ? storedPickAudience(pick, { label: data.pickLabel ?? undefined, count: data.pickCount ?? undefined })
+      : pickedAudience(data.memberIds)) as object,
     fromName: data.fromName?.trim() || null,
     replyTo: data.replyTo?.trim() || null,
     channels: DRAFT_CHANNEL,

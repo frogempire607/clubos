@@ -117,11 +117,15 @@ export const NAV: NavItem[] = [
     label: "Communication",
     icon: MessageSquare,
     children: [
+      // New email is the primary action of the group. Campaigns is no
+      // longer listed (its route still opens, and per-announcement result
+      // pages under /communication/campaigns/[id] are still linked from
+      // Announcements and Sent) — its dashboard duplicated Sent + Reports.
+      { id: "new-email", label: "New email", href: "/dashboard/communication/email/new" },
       { id: "messages", label: "Messaging", href: "/dashboard/messages" },
       { id: "announcements", label: "Announcements", href: "/dashboard/announcements" },
-      { id: "campaigns", label: "Campaigns", href: "/dashboard/communication/campaigns" },
+      { id: "email-results", label: "Sent", href: "/dashboard/communication/results" },
       { id: "email-drafts", label: "Drafts", href: "/dashboard/communication/drafts" },
-      { id: "email-results", label: "Email sends", href: "/dashboard/communication/results" },
       { id: "templates", label: "Templates", href: "/dashboard/communication/templates" },
       { id: "audiences", label: "Audiences", href: "/dashboard/communication/audiences" },
       { id: "unsubscribes", label: "Unsubscribes", href: "/dashboard/communication/unsubscribes" },

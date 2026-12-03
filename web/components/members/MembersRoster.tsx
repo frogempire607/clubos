@@ -14,6 +14,7 @@ import { backdropDismiss, useEscapeToClose } from "@/lib/overlay";
 import { alertDialog, confirmDialog, promptDialog } from "@/lib/dialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { SELECTION_STORAGE_PREFIX, newEmailHref } from "@/lib/emailRecipientPick";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -45,7 +46,6 @@ import { MemberActionsMenu } from "@/components/members/MemberActionsMenu";
 import { PasswordResetDialog, type ResetState } from "@/components/members/PasswordResetDialog";
 import { ArchiveMemberDialog } from "@/components/members/ArchiveMemberDialog";
 import {
-  BulkEmailModal,
   BulkMessageModal,
   ImportCSVModal,
   MemberModal,
@@ -236,17 +236,14 @@ export default function MembersRoster({
   const [editing, setEditing] = useState<FullMember | null>(null);
   const [purchasing, setPurchasing] = useState<FullMember | null>(null);
   const [bulkMessaging, setBulkMessaging] = useState<string[] | null>(null);
-  const [bulkEmailing, setBulkEmailing] = useState<string[] | null>(null);
-  // Opening a saved draft from the Drafts page. The draft carries its own
-  // recipients, so the roster selection is irrelevant here — the composer
-  // replaces it once the draft loads.
-  const [openDraftId, setOpenDraftId] = useState<string | null>(null);
   const [archiving, setArchiving] = useState<{ id: string; name: string } | null>(null);
 
+  // Drafts used to reopen here (?draft=<id>). They open on New email now;
+  // an old link or bookmark is forwarded there.
   useEffect(() => {
     const d = params.get("draft");
-    if (d) setOpenDraftId(d);
-  }, [params]);
+    if (d) router.replace(`/dashboard/communication/email/new?draft=${encodeURIComponent(d)}`);
+  }, [params, router]);
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [sendResult, setSendResult] = useState<SendResult | null>(null);
@@ -567,18 +564,23 @@ export default function MembersRoster({
           setBulkMessaging(ids);
           return;
         }
-        // REGRESSION FIX. Phase 3A shipped "Email selected" on the members
-        // page — composer, recipient preview and household modes, all resolved
-        // by lib/emailRecipients.ts. The roster cutover kept BulkEmailModal
-        // mounted and dropped the only thing that opened it, so `bulkEmailing`
-        // was set to null in three places and to a value in none. The remaining
-        // path was Announcements, which can only reach people who have already
-        // been emailed.
+        // Email selected → New email, prefilled with these people. (This
+        // used to open BulkEmailModal in place; one compose page now serves
+        // every entry point, so the selection is handed over instead.)
         //
         // The ids are the QUERY-SCOPED resolution, so "Select all N matching"
-        // emails all N, not the page.
+        // emails all N, not the page. They open New email as a "people" pick;
+        // the list travels in sessionStorage (it can be thousands of ids, too
+        // long for a URL) under a one-off key.
         if (kind === "email") {
-          setBulkEmailing(ids);
+          const key = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+          try {
+            window.sessionStorage.setItem(SELECTION_STORAGE_PREFIX + key, JSON.stringify(ids));
+          } catch {
+            setToast({ kind: "err", text: "Couldn't hand the selection to New email. Try selecting fewer people." });
+            return;
+          }
+          router.push(newEmailHref({ kind: "selection", key }));
           return;
         }
         if (kind === "assign") {
@@ -1316,21 +1318,6 @@ export default function MembersRoster({
           memberId={archiving.id}
           onClose={() => setArchiving(null)}
           onArchived={(msg) => { setArchiving(null); setToast({ kind: "ok", text: msg }); reload(); }}
-        />
-      )}
-
-      {(bulkEmailing || openDraftId) && (
-        <BulkEmailModal
-          memberIds={bulkEmailing ?? []}
-          draftId={openDraftId}
-          onClose={() => { setBulkEmailing(null); setOpenDraftId(null); }}
-          onSent={() => {
-            setBulkEmailing(null);
-            setOpenDraftId(null);
-            setSelected(new Set());
-            setSelectAllMatching(false);
-            setToast({ kind: "ok", text: "Email queued." });
-          }}
         />
       )}
 

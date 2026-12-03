@@ -13,18 +13,25 @@
 //     Members-page bulk path: MarketingAudience → memberIds, then
 //     lib/emailRecipients resolveRecipients() with the announcement's
 //     householdMode.
+//   • A New-email recipient pick (lib/emailRecipientPick) stored on the
+//     announcement — or on the saved audience it points at — is resolved
+//     again here, at send time, with the sender's CURRENT coaching limits.
+//     It can reach people with no member profile (event guests, staff);
+//     those rows personalize from the name they registered with.
 
 import { prisma } from "@/lib/prisma";
 import { evaluateAudience, parseAudienceFilter } from "@/lib/audienceFilters";
 import { resolveRecipients, type HouseholdMode } from "@/lib/emailRecipients";
 import { renderEmail } from "@/lib/emailRender";
-import { validateEmailBlocks, blocksToPlainText } from "@/lib/emailBlocks";
+import { validateEmailBlocks, blocksToPlainText, type EmailBlock } from "@/lib/emailBlocks";
 import { sendClubEmail } from "@/lib/sendClubEmail";
 import { publicClubLogoUrl } from "@/lib/clubLogo";
 import { buildUnsubscribeUrl } from "@/lib/unsubscribe";
 import { resolvePostalAddressLines } from "@/lib/emailPostalAddress";
 import { extractTokensFromBlocks, interpolateBlocks, interpolateString, resolveMemberPersonalization } from "@/lib/emailPersonalization";
 import { enqueueEmailSendRows, INLINE_DISPATCH_MAX, type EnqueueRow } from "@/lib/enqueueEmailSend";
+import { contactPersonalization, readStoredPick, type RecipientPick } from "@/lib/emailRecipientPick";
+import { loadSenderContext, resolvePick } from "@/lib/emailRecipientPickServer";
 
 export interface DispatchAnnouncementResult {
   ok: boolean;
@@ -45,6 +52,17 @@ export interface DispatchAnnouncementResult {
     duplicateInBatch: number;
   };
   reason?: string;                   // when ok=false
+}
+
+type ResolvedCounts = Omit<NonNullable<DispatchAnnouncementResult["counts"]>, "sent" | "failed" | "skipped" | "duplicate">;
+
+/** One address this batch will send to, whatever produced it. */
+interface DispatchTarget {
+  recipientEmail: string;
+  recipientUserId: string | null;
+  recipientMemberId: string | null;
+  dedupeKey: string;
+  name: string;
 }
 
 // Called by both /api/announcements/[id]/send and the cron sweep.
@@ -109,45 +127,9 @@ export async function dispatchAnnouncement(args: {
   }
 
   const club = announcement.club;
-
-  // Resolve the audience → memberIds. Three sources, in priority order:
-  //   1. audienceId (saved MarketingAudience — dynamic re-evaluates)
-  //   2. audienceFilters (inline filter JSON, snapshotted at compose)
-  //   3. legacy blast: every active member (pre-3D behavior)
-  let memberIds: string[] = [];
-  if (announcement.audienceId) {
-    const aud = await prisma.marketingAudience.findFirst({
-      where: { id: announcement.audienceId, clubId: club.id },
-    });
-    if (aud) {
-      const filter = parseAudienceFilter(aud.filters);
-      if (aud.isDynamic) {
-        memberIds = await evaluateAudience(club.id, filter);
-      } else {
-        memberIds = Array.isArray(aud.frozenMemberIds) ? (aud.frozenMemberIds as unknown as string[]) : [];
-      }
-    }
-  } else if (announcement.audienceFilters) {
-    const filter = parseAudienceFilter(announcement.audienceFilters);
-    memberIds = await evaluateAudience(club.id, filter);
-  } else {
-    // Legacy blast — every ACTIVE member. Explicit fallback so an
-    // announcement written before audiences shipped still delivers.
-    const all = await prisma.member.findMany({
-      where: { clubId: club.id, deletedAt: null, status: "ACTIVE" },
-      select: { id: true },
-    });
-    memberIds = all.map((m) => m.id);
-  }
-
-  if (memberIds.length === 0) {
-    await prisma.announcement.update({
-      where: { id: announcementId },
-      data: { status: "SENT", sentAt: new Date(), sendBatchId: `ann-${announcementId}-empty` },
-    });
-    return { ok: true, announcementId, sendBatchId: `ann-${announcementId}-empty`, status: "SENT",
-             counts: { selectedMembers: 0, uniqueAddresses: 0, willSendRows: 0, sent: 0, failed: 0, skipped: 0, duplicate: 0, noEmail: 0, optedOut: 0, invalidAddress: 0, duplicateInBatch: 0 } };
-  }
+  // A scheduled send that fails to launch goes back to DRAFT so it shows
+  // in Drafts with the reason, rather than sitting in SCHEDULED forever.
+  const fallbackStatus = "DRAFT";
 
   // Body — prefer the rich composer output. Fall back to the legacy
   // plain-text body so pre-3B announcements still send.
@@ -156,16 +138,100 @@ export async function dispatchAnnouncement(args: {
     : [{ type: "paragraph", align: "left", runs: [{ kind: "text", text: announcement.body }] }];
   const blocksResult = validateEmailBlocks(blocks);
   if (!blocksResult.ok) {
-    await revertClaim(announcementId, "DRAFT");
-    return { ok: false, announcementId, sendBatchId: null, status: "DRAFT", reason: "Invalid message blocks." };
+    await revertClaim(announcementId, fallbackStatus);
+    return { ok: false, announcementId, sendBatchId: null, status: fallbackStatus, reason: "Invalid message blocks." };
   }
 
-  const recipients = await resolveRecipients({
-    clubId: club.id,
-    memberIds,
-    mode: (announcement.householdMode as HouseholdMode) ?? "HOUSEHOLD",
-    respectMarketingOptOut: true,
-  });
+  const mode = (announcement.householdMode as HouseholdMode) ?? "HOUSEHOLD";
+  const savedAudience = announcement.audienceId
+    ? await prisma.marketingAudience.findFirst({ where: { id: announcement.audienceId, clubId: club.id } })
+    : null;
+  const pick: RecipientPick | null = readStoredPick(announcement.audienceFilters)
+    ?? (savedAudience && readStoredPick(savedAudience.filters) ? { kind: "audience", audienceId: savedAudience.id } : null);
+
+  let targets: DispatchTarget[];
+  let resolvedCounts: ResolvedCounts;
+
+  if (pick) {
+    const sender = await loadSenderContext(announcement.senderUserId ?? actorUserId, club.id);
+    const res = await resolvePick({ clubId: club.id, pick, mode, sender });
+    if (!res.ok) {
+      await revertClaim(announcementId, fallbackStatus);
+      return { ok: false, announcementId, sendBatchId: null, status: fallbackStatus, reason: res.error };
+    }
+    targets = res.send.map((r) => ({
+      recipientEmail: r.email,
+      recipientUserId: r.userId,
+      recipientMemberId: r.memberId,
+      dedupeKey: r.dedupeKey,
+      name: r.name,
+    }));
+    resolvedCounts = {
+      selectedMembers: res.memberIds.length,
+      uniqueAddresses: new Set(res.send.map((r) => r.email)).size,
+      willSendRows: res.send.length,
+      noEmail: res.counts.noEmail,
+      optedOut: res.counts.unsubscribed,
+      invalidAddress: res.counts.invalid,
+      duplicateInBatch: res.counts.duplicate,
+    };
+  } else {
+    // Resolve the audience → memberIds. Three sources, in priority order:
+    //   1. audienceId (saved MarketingAudience — dynamic re-evaluates)
+    //   2. audienceFilters (inline filter JSON, snapshotted at compose)
+    //   3. legacy blast: every active member (pre-3D behavior)
+    let memberIds: string[] = [];
+    if (announcement.audienceId) {
+      if (savedAudience) {
+        const filter = parseAudienceFilter(savedAudience.filters);
+        if (savedAudience.isDynamic) {
+          memberIds = await evaluateAudience(club.id, filter);
+        } else {
+          memberIds = Array.isArray(savedAudience.frozenMemberIds) ? (savedAudience.frozenMemberIds as unknown as string[]) : [];
+        }
+      }
+    } else if (announcement.audienceFilters) {
+      const filter = parseAudienceFilter(announcement.audienceFilters);
+      memberIds = await evaluateAudience(club.id, filter);
+    } else {
+      // Legacy blast — every ACTIVE member. Explicit fallback so an
+      // announcement written before audiences shipped still delivers.
+      const all = await prisma.member.findMany({
+        where: { clubId: club.id, deletedAt: null, status: "ACTIVE" },
+        select: { id: true },
+      });
+      memberIds = all.map((m) => m.id);
+    }
+
+    const recipients = memberIds.length
+      ? await resolveRecipients({ clubId: club.id, memberIds, mode, respectMarketingOptOut: true })
+      : null;
+    targets = (recipients?.send ?? []).map((r) => ({
+      recipientEmail: r.recipientEmail,
+      recipientUserId: r.recipientUserId,
+      recipientMemberId: r.recipientMemberId,
+      dedupeKey: r.dedupeKey,
+      name: r.recipientDisplayName ?? `${r.memberFirstName} ${r.memberLastName}`.trim(),
+    }));
+    resolvedCounts = {
+      selectedMembers: recipients?.counts.selectedMembers ?? 0,
+      uniqueAddresses: recipients?.counts.uniqueAddresses ?? 0,
+      willSendRows: recipients?.counts.willSendRows ?? 0,
+      noEmail: recipients?.counts.noEmail ?? 0,
+      optedOut: recipients?.counts.optedOut ?? 0,
+      invalidAddress: recipients?.counts.invalidAddress ?? 0,
+      duplicateInBatch: recipients?.counts.duplicateInBatch ?? 0,
+    };
+  }
+
+  if (targets.length === 0) {
+    await prisma.announcement.update({
+      where: { id: announcementId },
+      data: { status: "SENT", sentAt: new Date(), sendBatchId: `ann-${announcementId}-empty` },
+    });
+    return { ok: true, announcementId, sendBatchId: `ann-${announcementId}-empty`, status: "SENT",
+             counts: { ...resolvedCounts, sent: 0, failed: 0, skipped: 0, duplicate: 0 } };
+  }
 
   // Deterministic batch id — retries land the same rows. Must be stable
   // across dispatches so the partial unique index on (sendBatchId,
@@ -179,6 +245,41 @@ export async function dispatchAnnouncement(args: {
   for (const m of subject.matchAll(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g)) referencedTokens.add(m[1]);
   const bodyHasTokens = referencedTokens.size > 0;
 
+  // Per-row subject + blocks. A row with a member resolves that member's
+  // values; a guest or staff row gets their name and the club's name, and
+  // interpolation blanks every other token — never a raw {{token}}.
+  const personalize = async (t: DispatchTarget): Promise<{ subject: string; blocks: EmailBlock[] }> => {
+    if (!bodyHasTokens) return { subject, blocks: blocksResult.blocks };
+    let values: Record<string, string>;
+    if (t.recipientMemberId) {
+      const resolved = await resolveMemberPersonalization({
+        clubId: club.id,
+        memberId: t.recipientMemberId,
+        referencedTokens: Array.from(referencedTokens),
+      });
+      values = resolved.values as Record<string, string>;
+    } else {
+      values = contactPersonalization(t.name, club.name);
+    }
+    return { subject: interpolateString(subject, values), blocks: interpolateBlocks(blocksResult.blocks, values) };
+  };
+
+  const render = (rowBlocks: EmailBlock[], unsubscribeUrl: string) =>
+    renderEmail(rowBlocks, {
+      clubName: club.name,
+      clubLogoUrl: publicClubLogoUrl(club.id, club.logoUrl),
+      clubContact: {
+        email: club.publicEmail ?? club.contactEmail,
+        phone: club.publicPhone ?? club.contactPhone,
+        website: club.websiteUrl,
+        address: null,
+      },
+      club,
+      unsubscribeUrl,
+      postalAddress: resolvePostalAddressLines(club),
+      accentColor: club.primaryColor,
+    });
+
   const tally = { sent: 0, failed: 0, skipped: 0, duplicate: 0 };
 
   // 3M / 3H safety net for large audiences (same rationale as the
@@ -189,51 +290,27 @@ export async function dispatchAnnouncement(args: {
   // AND leaves the Announcement stuck in SENDING because sendBatchId
   // is set only after the loop. Below the threshold we keep the
   // inline path so small blasts show immediate results.
-  const useQueueOnly = recipients.send.length > INLINE_DISPATCH_MAX;
+  const useQueueOnly = targets.length > INLINE_DISPATCH_MAX;
 
   if (useQueueOnly) {
     const enqueueRows: EnqueueRow[] = [];
-    for (const r of recipients.send) {
-      let subjectForRow = subject;
-      let blocksForRow = blocksResult.blocks;
-      if (bodyHasTokens && r.recipientMemberId) {
-        const resolved = await resolveMemberPersonalization({
-          clubId: club.id,
-          memberId: r.recipientMemberId,
-          referencedTokens: Array.from(referencedTokens),
-        });
-        const values = resolved.values as Record<string, string>;
-        subjectForRow = interpolateString(subject, values);
-        blocksForRow = interpolateBlocks(blocksResult.blocks, values);
-      }
-      const unsubscribeUrl = buildUnsubscribeUrl(club.id, r.recipientEmail);
-      const rendered = await renderEmail(blocksForRow, {
-        clubName: club.name,
-        clubLogoUrl: publicClubLogoUrl(club.id, club.logoUrl),
-        clubContact: {
-          email: club.publicEmail ?? club.contactEmail,
-          phone: club.publicPhone ?? club.contactPhone,
-          website: club.websiteUrl,
-          address: null,
-        },
-        club,
-        unsubscribeUrl,
-        postalAddress: resolvePostalAddressLines(club),
-        accentColor: club.primaryColor,
-      });
+    for (const t of targets) {
+      const row = await personalize(t);
+      const unsubscribeUrl = buildUnsubscribeUrl(club.id, t.recipientEmail);
+      const rendered = await render(row.blocks, unsubscribeUrl);
       enqueueRows.push({
         kind: "ANNOUNCEMENT",
-        recipientEmail: r.recipientEmail,
-        recipientUserId: r.recipientUserId,
-        recipientMemberId: r.recipientMemberId,
-        subject: subjectForRow,
+        recipientEmail: t.recipientEmail,
+        recipientUserId: t.recipientUserId,
+        recipientMemberId: t.recipientMemberId,
+        subject: row.subject,
         bodyHtml: rendered.html,
-        bodyText: rendered.text || blocksToPlainText(blocksForRow),
-        bodyJson: blocksForRow,
+        bodyText: rendered.text || blocksToPlainText(row.blocks),
+        bodyJson: row.blocks,
         fromName,
         replyTo,
         sendBatchId,
-        dedupeKey: r.dedupeKey,
+        dedupeKey: t.dedupeKey,
         idempotencyKey: sendBatchId,
         announcementId,
         sentByUserId: actorUserId,
@@ -261,65 +338,34 @@ export async function dispatchAnnouncement(args: {
       sendBatchId,
       status: "SENT",
       counts: {
-        selectedMembers: recipients.counts.selectedMembers,
-        uniqueAddresses: recipients.counts.uniqueAddresses,
-        willSendRows: recipients.counts.willSendRows,
+        ...resolvedCounts,
         sent: 0,               // dispatch runs later
         failed: enq.failed,
         skipped: 0,
         duplicate: enq.duplicate,
-        noEmail: recipients.counts.noEmail,
-        optedOut: recipients.counts.optedOut,
-        invalidAddress: recipients.counts.invalidAddress,
-        duplicateInBatch: recipients.counts.duplicateInBatch,
       },
     };
   }
 
-  for (const r of recipients.send) {
-    let subjectForRow = subject;
-    let blocksForRow = blocksResult.blocks;
-    if (bodyHasTokens && r.recipientMemberId) {
-      const resolved = await resolveMemberPersonalization({
-        clubId: club.id,
-        memberId: r.recipientMemberId,
-        referencedTokens: Array.from(referencedTokens),
-      });
-      const values = resolved.values as Record<string, string>;
-      subjectForRow = interpolateString(subject, values);
-      blocksForRow = interpolateBlocks(blocksResult.blocks, values);
-    }
-
-    const unsubscribeUrl = buildUnsubscribeUrl(club.id, r.recipientEmail);
-    const rendered = await renderEmail(blocksForRow, {
-      clubName: club.name,
-      clubLogoUrl: publicClubLogoUrl(club.id, club.logoUrl),
-      clubContact: {
-        email: club.publicEmail ?? club.contactEmail,
-        phone: club.publicPhone ?? club.contactPhone,
-        website: club.websiteUrl,
-        address: null,
-      },
-      club,
-      unsubscribeUrl,
-      postalAddress: resolvePostalAddressLines(club),
-      accentColor: club.primaryColor,
-    });
+  for (const t of targets) {
+    const row = await personalize(t);
+    const unsubscribeUrl = buildUnsubscribeUrl(club.id, t.recipientEmail);
+    const rendered = await render(row.blocks, unsubscribeUrl);
 
     const result = await sendClubEmail({
       clubId: club.id,
       kind: "ANNOUNCEMENT",
-      recipientEmail: r.recipientEmail,
-      recipientUserId: r.recipientUserId,
-      recipientMemberId: r.recipientMemberId,
-      subject: subjectForRow,
+      recipientEmail: t.recipientEmail,
+      recipientUserId: t.recipientUserId,
+      recipientMemberId: t.recipientMemberId,
+      subject: row.subject,
       bodyHtml: rendered.html,
-      bodyText: rendered.text || blocksToPlainText(blocksForRow),
-      bodyJson: blocksForRow,
+      bodyText: rendered.text || blocksToPlainText(row.blocks),
+      bodyJson: row.blocks,
       fromName,
       replyTo,
       sendBatchId,
-      dedupeKey: r.dedupeKey,
+      dedupeKey: t.dedupeKey,
       idempotencyKey: sendBatchId,
       announcementId,
       sentByUserId: actorUserId,
@@ -348,19 +394,7 @@ export async function dispatchAnnouncement(args: {
     announcementId,
     sendBatchId,
     status: "SENT",
-    counts: {
-      selectedMembers: recipients.counts.selectedMembers,
-      uniqueAddresses: recipients.counts.uniqueAddresses,
-      willSendRows: recipients.counts.willSendRows,
-      sent: tally.sent,
-      failed: tally.failed,
-      skipped: tally.skipped,
-      duplicate: tally.duplicate,
-      noEmail: recipients.counts.noEmail,
-      optedOut: recipients.counts.optedOut,
-      invalidAddress: recipients.counts.invalidAddress,
-      duplicateInBatch: recipients.counts.duplicateInBatch,
-    },
+    counts: { ...resolvedCounts, ...tally },
   };
 }
 

@@ -338,8 +338,8 @@ function SaveIndicator({ status }: { status: "saving" | "saved" | "error" | null
 
 // The real email, from the real renderer. Debounced; an iframe so the
 // email's own styles can't leak into (or out of) the page.
-function RenderedPreview({ blocks, subject, previewText, mode, onClose }: {
-  blocks: EmailBlock[]; subject: string; previewText: string; mode: "desktop" | "phone"; onClose: () => void;
+export function RenderedPreview({ blocks, subject, previewText, mode, onClose }: {
+  blocks: EmailBlock[]; subject: string; previewText: string; mode: "desktop" | "phone"; onClose?: () => void;
 }) {
   const [html, setHtml] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -369,7 +369,7 @@ function RenderedPreview({ blocks, subject, previewText, mode, onClose }: {
     <div className="bg-surface border border-app-border rounded-xl min-w-0">
       <div className="px-4 py-2.5 border-b border-app-border flex items-center justify-between gap-2">
         <h3 className="text-sm font-medium text-text-primary">{mode === "phone" ? "Phone preview" : "Desktop preview"}</h3>
-        <button type="button" onClick={onClose} aria-label="Close preview" className="p-1 text-text-muted hover:text-text-primary"><X className="h-4 w-4" /></button>
+        {onClose && <button type="button" onClick={onClose} aria-label="Close preview" className="p-1 text-text-muted hover:text-text-primary"><X className="h-4 w-4" /></button>}
       </div>
       <div className="p-3 bg-app-bg overflow-x-auto">
         <div className="mx-auto rounded-lg border border-app-border bg-white overflow-hidden" style={{ width, maxWidth: mode === "phone" ? "100%" : undefined }}>

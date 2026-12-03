@@ -8,6 +8,8 @@ import { Suspense } from "react";
 import { ArrowLeft, Check, ChevronLeft, ChevronRight } from "lucide-react";
 import ExportMenu from "@/components/ExportMenu";
 import PageHeader from "@/components/PageHeader";
+import Link from "next/link";
+import { newEmailHref } from "@/lib/emailRecipientPick";
 import CheckInModeSwitch from "@/components/CheckInModeSwitch";
 import OfflinePaymentsCard from "@/components/OfflinePaymentsCard";
 import { SkeletonList } from "@/components/LoadingSkeleton";
@@ -1707,7 +1709,18 @@ function AttendancePanel({
         <div className="px-5 py-4 border-b border-app-border flex-shrink-0">
           <div className="flex items-center justify-between mb-2">
             <h2 className="font-semibold text-text-primary">{sessionName}</h2>
-            <button onClick={onClose} className="text-text-muted hover:text-text-muted text-xl leading-none">×</button>
+            <div className="flex items-center gap-2">
+              {data?.session.recurringClass.id && (
+                <Link
+                  href={newEmailHref({ kind: "class", classId: data.session.recurringClass.id })}
+                  className="text-[13px] font-semibold text-brand hover:underline"
+                  title="Email the people who come to this class"
+                >
+                  Email class
+                </Link>
+              )}
+              <button onClick={onClose} className="text-text-muted hover:text-text-muted text-xl leading-none">×</button>
+            </div>
           </div>
           {/* Accepted memberships */}
           {(data?.acceptedMemberships?.length ?? 0) > 0 && (
