@@ -47,7 +47,7 @@ async function main() {
   for (const club of clubs) {
     const rows = await prisma.transaction.findMany({
       where: { clubId: club.id, stripeChargeId: { not: null }, platformFee: null },
-      select: { id: true, memberId: true, stripeChargeId: true, stripeFeeAmount: true, amount: true, txDate: true },
+      select: { id: true, memberId: true, stripeChargeId: true, stripeFeeAmount: true, amount: true, txDate: true, createdAt: true },
       orderBy: { txDate: "asc" },
     });
     console.log(`\n== ${club.name} (${club.id}) — ${rows.length} rows with no platformFee`);
@@ -71,7 +71,7 @@ async function main() {
       if (split.platformFee == null) continue; // no application fee on this charge
       const oldStripe = r.stripeFeeAmount == null ? null : Number(r.stripeFeeAmount);
       console.log(
-        `  ${r.txDate.toISOString().slice(0, 10)} ${r.stripeChargeId} amount $${Number(r.amount).toFixed(2)}  stripeFee $${oldStripe?.toFixed(2) ?? "—"} -> $${split.stripeFee?.toFixed(2)}  platformFee -> $${split.platformFee.toFixed(2)}`,
+        `  ${(r.txDate ?? r.createdAt).toISOString().slice(0, 10)} ${r.stripeChargeId} amount $${Number(r.amount).toFixed(2)}  stripeFee $${oldStripe?.toFixed(2) ?? "—"} -> $${split.stripeFee?.toFixed(2)}  platformFee -> $${split.platformFee.toFixed(2)}`,
       );
       clubPlatform += split.platformFee;
       changed++;
