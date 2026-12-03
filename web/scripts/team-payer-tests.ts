@@ -138,8 +138,8 @@ fake.seed("member", [
   M("lucas", "Lucas", { lastName: "Other", responsiblePayerUserId: "u_other", stripeSetupCustomerId: "cus_other", stripeSetupPaymentMethodId: "pm_other" }),
   { ...M("far", "Far"), clubId: "c2" },
   // For Assign → Charge to: a team kid with no card, and Thaeden's twin on mom's card.
-  M("kaden", "Kaden", { lastName: "Bush", responsiblePayerUserId: "u_jason", requestedPaymentMethod: "CARD", migrationMembershipId: "plan_ms", migrationSelectedOption: { id: "opt_2day" }, migrationFinalBillingDate: new Date("2026-12-01T12:00:00Z") }),
-  M("tess", "Tess", { lastName: "McGuinness", responsiblePayerUserId: "u_jason", requestedPaymentMethod: "CARD", migrationMembershipId: "plan_ms", migrationSelectedOption: { id: "opt_2day" }, migrationFinalBillingDate: new Date("2026-12-01T12:00:00Z"), stripeSetupCustomerId: "cus_mom", stripeSetupPaymentMethodId: "pm_mom" }),
+  M("kaden", "Kaden", { lastName: "Bush", responsiblePayerUserId: "u_jason", requestedPaymentMethod: "CARD", migrationMembershipId: "plan_ms", migrationSelectedOption: { id: "opt_2day" }, migrationFinalBillingDate: new Date(Date.now() + 30 * 86400000) }),
+  M("tess", "Tess", { lastName: "McGuinness", responsiblePayerUserId: "u_jason", requestedPaymentMethod: "CARD", migrationMembershipId: "plan_ms", migrationSelectedOption: { id: "opt_2day" }, migrationFinalBillingDate: new Date(Date.now() + 30 * 86400000), stripeSetupCustomerId: "cus_mom", stripeSetupPaymentMethodId: "pm_mom" }),
 ]);
 fake.seed("membership", [{ id: "plan_ms", clubId: "c1", name: "MS/HS", deletedAt: null, contractMonths: null, autoRenewDefault: true, stripeProductId: "prod_1", stripePriceIds: {},
   options: [{ id: "opt_2day", label: "Monthly 2 days (Tue/Thu)", price: 110, billingPeriod: "MONTHLY", contractMonths: 1, autoRenewDefault: false }] }]);
