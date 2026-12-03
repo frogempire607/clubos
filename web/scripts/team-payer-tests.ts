@@ -118,6 +118,12 @@ ok(W.liveSubBelongsTo({ memberId: "jack" }, "jack") && !W.liveSubBelongsTo({ mem
 ok(W.liveSubBelongsTo({}, "jack") && W.liveSubBelongsTo(null, "jack"), "no member metadata → counted (fail closed)");
 
 // ── World ───────────────────────────────────────────────────────────────────
+// The agreed first billing date must stay in the FUTURE: a date that has
+// passed makes approval ask for an immediate-charge confirmation (409
+// IMMEDIATE_CHARGE_CONFIRM_REQUIRED), which is a different test. A fixed
+// 2026-12-01 here broke the build the day it went by.
+const FIRST_BILLING = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + 30, 12));
+
 const M = (id: string, first: string, extra: Record<string, unknown> = {}) => ({
   id, clubId: "c1", firstName: first, lastName: "X", email: null, guardianEmail: null, isMinor: true, userId: null, responsiblePayerUserId: null,
   stripeSetupCustomerId: null, stripeCustomerId: null, stripeSetupPaymentMethodId: null, deletedAt: null, ...extra,
@@ -138,8 +144,8 @@ fake.seed("member", [
   M("lucas", "Lucas", { lastName: "Other", responsiblePayerUserId: "u_other", stripeSetupCustomerId: "cus_other", stripeSetupPaymentMethodId: "pm_other" }),
   { ...M("far", "Far"), clubId: "c2" },
   // For Assign → Charge to: a team kid with no card, and Thaeden's twin on mom's card.
-  M("kaden", "Kaden", { lastName: "Bush", responsiblePayerUserId: "u_jason", requestedPaymentMethod: "CARD", migrationMembershipId: "plan_ms", migrationSelectedOption: { id: "opt_2day" }, migrationFinalBillingDate: new Date("2026-12-01T12:00:00Z") }),
-  M("tess", "Tess", { lastName: "McGuinness", responsiblePayerUserId: "u_jason", requestedPaymentMethod: "CARD", migrationMembershipId: "plan_ms", migrationSelectedOption: { id: "opt_2day" }, migrationFinalBillingDate: new Date("2026-12-01T12:00:00Z"), stripeSetupCustomerId: "cus_mom", stripeSetupPaymentMethodId: "pm_mom" }),
+  M("kaden", "Kaden", { lastName: "Bush", responsiblePayerUserId: "u_jason", requestedPaymentMethod: "CARD", migrationMembershipId: "plan_ms", migrationSelectedOption: { id: "opt_2day" }, migrationFinalBillingDate: FIRST_BILLING }),
+  M("tess", "Tess", { lastName: "McGuinness", responsiblePayerUserId: "u_jason", requestedPaymentMethod: "CARD", migrationMembershipId: "plan_ms", migrationSelectedOption: { id: "opt_2day" }, migrationFinalBillingDate: FIRST_BILLING, stripeSetupCustomerId: "cus_mom", stripeSetupPaymentMethodId: "pm_mom" }),
 ]);
 fake.seed("membership", [{ id: "plan_ms", clubId: "c1", name: "MS/HS", deletedAt: null, contractMonths: null, autoRenewDefault: true, stripeProductId: "prod_1", stripePriceIds: {},
   options: [{ id: "opt_2day", label: "Monthly 2 days (Tue/Thu)", price: 110, billingPeriod: "MONTHLY", contractMonths: 1, autoRenewDefault: false }] }]);
