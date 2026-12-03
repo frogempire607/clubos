@@ -9,6 +9,8 @@ import {
   invoiceSubscriptionMetadata,
   invoicePaymentIntentId,
   verifiedStripeTxFields,
+  splitBalanceFees,
+  balanceFeeTxFields,
 } from "../lib/stripeTruth";
 import { attendanceMethodClassification, EXCLUDE_VOID } from "../lib/paymentSources";
 
@@ -103,12 +105,12 @@ eq("empty metadata", invoiceSubscriptionMetadata(undefined), {});
 // ── verifiedStripeTxFields ──
 eq(
   "tx fields: full money facts",
-  verifiedStripeTxFields({ paymentIntentId: "pi_1", chargeId: "ch_1", feeAmount: 16.12, netAmount: 529.25 }),
+  verifiedStripeTxFields({ paymentIntentId: "pi_1", chargeId: "ch_1", feeAmount: 16.12, netAmount: 529.25, platformFeeAmount: null }),
   { paymentSource: "STRIPE", reconciliationStatus: "VERIFIED", stripeChargeId: "ch_1", stripeFeeAmount: 16.12, netAmount: 529.25 },
 );
 eq(
   "tx fields: missing fee still VERIFIED (backfilled later)",
-  verifiedStripeTxFields({ paymentIntentId: "pi_1", chargeId: null, feeAmount: null, netAmount: null }),
+  verifiedStripeTxFields({ paymentIntentId: "pi_1", chargeId: null, feeAmount: null, netAmount: null, platformFeeAmount: null }),
   { paymentSource: "STRIPE", reconciliationStatus: "VERIFIED" },
 );
 eq("tx fields: null money", verifiedStripeTxFields(null), {
@@ -131,6 +133,44 @@ eq("attendance INVOICE → manual adjustment", attendanceMethodClassification("I
 
 // EXCLUDE_VOID shape is what Prisma expects.
 eq("EXCLUDE_VOID fragment", EXCLUDE_VOID, { NOT: { reconciliationStatus: "VOID" } });
+
+// ── Platform fee split (2026-12-03) ──
+// A real Frog Empire charge: $87.85 total, bt.fee 412 = Stripe 285 + our 127.
+const realBt = {
+  fee: 412,
+  net: 8373,
+  fee_details: [
+    { amount: 285, type: "stripe_fee" },
+    { amount: 127, type: "application_fee" },
+  ],
+};
+eq("split: stripe fee excludes the application fee", splitBalanceFees(realBt), {
+  stripeFee: 2.85,
+  platformFee: 1.27,
+  net: 83.73,
+});
+eq("split: tx fields carry both fees", balanceFeeTxFields(realBt), {
+  stripeFeeAmount: 2.85,
+  platformFee: 1.27,
+  netAmount: 83.73,
+});
+eq("split: no application fee → platformFee null", splitBalanceFees({ fee: 285, net: 9715, fee_details: [{ amount: 285, type: "stripe_fee" }] }), {
+  stripeFee: 2.85,
+  platformFee: null,
+  net: 97.15,
+});
+eq("split: missing fee_details keeps the old total", splitBalanceFees({ fee: 412, net: 8373 }), {
+  stripeFee: 4.12,
+  platformFee: null,
+  net: 83.73,
+});
+eq("split: null balance transaction", splitBalanceFees(null), { stripeFee: null, platformFee: null, net: null });
+eq("split: null bt → no tx fields", balanceFeeTxFields(null), {});
+eq(
+  "verifiedStripeTxFields carries platformFee",
+  verifiedStripeTxFields({ paymentIntentId: "pi_1", chargeId: "ch_1", feeAmount: 2.85, netAmount: 83.73, platformFeeAmount: 1.27 }),
+  { paymentSource: "STRIPE", reconciliationStatus: "VERIFIED", stripeChargeId: "ch_1", stripeFeeAmount: 2.85, netAmount: 83.73, platformFee: 1.27 },
+);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

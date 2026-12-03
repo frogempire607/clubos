@@ -18,6 +18,9 @@ export type StripeMoneyFacts = {
   feeAmount: number | null;
   /** Exact net in dollars, from the balance transaction. */
   netAmount: number | null;
+  /** AthletixOS application fee in dollars (the fee_details line of type
+   *  application_fee). Null when the charge carried no application fee. */
+  platformFeeAmount: number | null;
 };
 
 const EMPTY_MONEY: StripeMoneyFacts = {
@@ -25,7 +28,53 @@ const EMPTY_MONEY: StripeMoneyFacts = {
   chargeId: null,
   feeAmount: null,
   netAmount: null,
+  platformFeeAmount: null,
 };
+
+/**
+ * Split a connected account's balance transaction into Stripe's own fee and
+ * the AthletixOS application fee.
+ *
+ * On a direct charge, `bt.fee` is the SUM of every fee taken from the club:
+ * Stripe processing AND our application fee. Recording `bt.fee` as
+ * `stripeFeeAmount` (what we did until 2026-12-03) overstated the Stripe fee by
+ * exactly the platform fee and left `platformFee` null on every row, so no
+ * report could show what a club paid AthletixOS. `fee_details` itemizes it:
+ * lines of type "application_fee" are ours, everything else is Stripe's.
+ *
+ * Net is unaffected (bt.net is already after both).
+ */
+export function splitBalanceFees(
+  bt: Pick<Stripe.BalanceTransaction, "fee" | "net"> & {
+    fee_details?: Array<{ amount: number; type: string }> | null;
+  } | null | undefined,
+): { stripeFee: number | null; platformFee: number | null; net: number | null } {
+  if (!bt) return { stripeFee: null, platformFee: null, net: null };
+  const details = Array.isArray(bt.fee_details) ? bt.fee_details : null;
+  if (!details || details.length === 0) {
+    return { stripeFee: bt.fee / 100, platformFee: null, net: bt.net / 100 };
+  }
+  let appCents = 0;
+  for (const d of details) if (d.type === "application_fee") appCents += d.amount;
+  return {
+    stripeFee: (bt.fee - appCents) / 100,
+    platformFee: appCents > 0 ? appCents / 100 : null,
+    net: bt.net / 100,
+  };
+}
+
+/** Transaction fields for a balance transaction: exact Stripe fee, platform fee, net. */
+export function balanceFeeTxFields(
+  bt: Parameters<typeof splitBalanceFees>[0],
+): { stripeFeeAmount?: number; platformFee?: number; netAmount?: number } {
+  if (!bt) return {};
+  const s = splitBalanceFees(bt);
+  return {
+    ...(s.stripeFee != null ? { stripeFeeAmount: s.stripeFee } : {}),
+    ...(s.platformFee != null ? { platformFee: s.platformFee } : {}),
+    ...(s.net != null ? { netAmount: s.net } : {}),
+  };
+}
 
 function idOf(value: unknown): string | null {
   if (typeof value === "string" && value) return value;
@@ -85,11 +134,13 @@ export async function moneyFactsForPaymentIntent(
       rawCharge && typeof rawCharge === "object" ? (rawCharge as Stripe.Charge) : null;
     const rawBt = charge?.balance_transaction;
     const bt = rawBt && typeof rawBt === "object" ? (rawBt as Stripe.BalanceTransaction) : null;
+    const split = splitBalanceFees(bt);
     return {
       paymentIntentId,
       chargeId: charge?.id ?? idOf(rawCharge),
-      feeAmount: bt ? bt.fee / 100 : null,
-      netAmount: bt ? bt.net / 100 : null,
+      feeAmount: split.stripeFee,
+      netAmount: split.net,
+      platformFeeAmount: split.platformFee,
     };
   } catch (err) {
     console.error("stripeTruth: moneyFactsForPaymentIntent failed", paymentIntentId, err);
@@ -184,6 +235,7 @@ export function verifiedStripeTxFields(money: StripeMoneyFacts | null) {
     ...(money?.chargeId ? { stripeChargeId: money.chargeId } : {}),
     ...(money?.feeAmount != null ? { stripeFeeAmount: money.feeAmount } : {}),
     ...(money?.netAmount != null ? { netAmount: money.netAmount } : {}),
+    ...(money?.platformFeeAmount != null ? { platformFee: money.platformFeeAmount } : {}),
   };
 }
 
