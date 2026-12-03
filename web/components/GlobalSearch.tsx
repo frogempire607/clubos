@@ -35,7 +35,9 @@ export default function GlobalSearch() {
   // Cmd/Ctrl+K focuses the search; Esc clears & closes.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      // An editor that already used Cmd/Ctrl+K (the email composer's "add
+      // link") marks it handled; don't also jump to search with the text.
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !e.defaultPrevented) {
         e.preventDefault();
         inputRef.current?.focus();
         setOpen(true);

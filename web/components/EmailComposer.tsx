@@ -121,7 +121,11 @@ export default function EmailComposer({
   const [imageSetup, setImageSetup] = useState<ImageSetupStatus | null>(null);
   const [draftRestored, setDraftRestored] = useState<boolean>(!!stored);
   const [localSave, setLocalSave] = useState<"saving" | "saved" | null>(null);
-  const firstChange = useRef(true);
+  const opened = useRef(JSON.stringify({
+    subject: stored?.subject ?? initialSubject,
+    previewText: stored?.previewText ?? initialPreviewText,
+    blocks: startBlocks,
+  }));
 
   // Club details (logo, contact fields) so blocks can warn about what will
   // come out empty; and whether images can be embedded at all. Both are
@@ -160,10 +164,12 @@ export default function EmailComposer({
     return () => clearTimeout(t);
   }, [subject, previewText, blocks, onChange]);
 
-  // Keep a copy on this device as the person types.
+  // Keep a copy on this device as the person types — only once something
+  // actually differs from what was opened, so merely opening the composer
+  // never leaves a "restored draft" behind for next time.
   useEffect(() => {
     if (!draftKey) return;
-    if (firstChange.current) { firstChange.current = false; return; }
+    if (JSON.stringify({ subject, previewText, blocks }) === opened.current) return;
     setLocalSave("saving");
     const t = setTimeout(() => {
       setLocalSave(writeDraft(draftKey, { subject, previewText, blocks, savedAt: Date.now() }) ? "saved" : null);

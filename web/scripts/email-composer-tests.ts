@@ -20,7 +20,7 @@ import { join } from "path";
 
 const dom = new JSDOM("<!doctype html><html><body><div id='root'></div></body></html>", { url: "https://athletix-os.com/", pretendToBeVisual: true });
 const g = globalThis as Record<string, unknown>;
-for (const k of ["window", "document", "HTMLElement", "Node", "Element", "KeyboardEvent", "MouseEvent", "Event", "ClipboardEvent", "DragEvent", "MutationObserver", "getComputedStyle", "DOMParser", "Text", "Range", "HTMLIFrameElement"]) {
+for (const k of ["window", "document", "HTMLElement", "Node", "Element", "KeyboardEvent", "MouseEvent", "Event", "ClipboardEvent", "DragEvent", "MutationObserver", "getComputedStyle", "DOMParser", "Text", "Range", "HTMLIFrameElement", "localStorage"]) {
   g[k] = (dom.window as unknown as Record<string, unknown>)[k];
 }
 Object.defineProperty(globalThis, "navigator", { value: dom.window.navigator, configurable: true });
@@ -166,12 +166,43 @@ async function main() {
   const frame = doc.querySelector("iframe[title='Email preview']") as HTMLIFrameElement | null;
   check("…and shows its HTML at phone width", !!frame && /rendered by the real renderer/.test(frame.getAttribute("srcdoc") ?? "") && /375px/.test((frame.parentElement as HTMLElement).getAttribute("style") ?? ""));
 
+  // Cmd/Ctrl+K in the editor opens the link box and is marked handled, so
+  // the dashboard search (which also listens for ⌘K) leaves it alone.
+  const isMac = /Mac|iP(hone|[oa]d)/.test(dom.window.navigator.platform ?? "");
+  const pm = doc.querySelector(".ProseMirror") as unknown as HTMLElement;
+  let searchJumped = false;
+  const searchRule = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !e.defaultPrevented) searchJumped = true; };
+  dom.window.addEventListener("keydown", searchRule as unknown as EventListener);
+  const kEv = new dom.window.KeyboardEvent("keydown", { key: "k", metaKey: isMac, ctrlKey: !isMac, bubbles: true, cancelable: true });
+  await act(async () => { pm.dispatchEvent(kEv); });
+  dom.window.removeEventListener("keydown", searchRule as unknown as EventListener);
+  check("Cmd/Ctrl+K in the message opens the link box", !!doc.querySelector("input[aria-label='Link address']"));
+  check("…and is marked handled, so the dashboard search doesn't take it", kEv.defaultPrevented && !searchJumped);
+  const gs = readFileSync(join(__dirname, "..", "components", "GlobalSearch.tsx"), "utf8");
+  check("the dashboard search skips a ⌘K that was already handled", /=== "k" && !e\.defaultPrevented/.test(gs));
+  const cancel = buttons().find((b) => b.textContent?.trim() === "Cancel");
+  if (cancel) await act(async () => { cancel.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
+
   const insert = buttons().find((b) => b.textContent?.trim() === "Insert")!;
   await act(async () => { insert.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true })); });
   const menu = doc.querySelector("[role='listbox'][aria-label='Insert']");
   check("\"Insert\" opens the block menu (no keyboard or hover needed)", !!menu && /Image/.test(menu.textContent ?? "") && /Button/.test(menu.textContent ?? ""));
 
   await act(async () => { root.unmount(); });
+
+  // Opening a composer must not leave a "restored draft" behind, and a body
+  // that starts with the logo must not open with the logo's panel showing
+  // (both seen in the browser, 2026-12-03).
+  dom.window.localStorage.clear();
+  const root2 = createRoot(doc.getElementById("root")!);
+  await act(async () => {
+    root2.render(React.createElement(React.StrictMode, null, React.createElement(EmailComposer, { draftKey: "t-open" })));
+  });
+  await act(async () => { await tick(700); });
+  check("just opening (StrictMode, double effects) saves no draft", dom.window.localStorage.getItem("aox:composer:t-open") === null);
+  check("…and shows no Saved badge", !/Saved/.test(doc.body.textContent ?? ""));
+  check("the opening logo is not selected (no settings panel)", !doc.querySelector("input[aria-label='Logo width']"));
+  await act(async () => { root2.unmount(); });
 
   console.log(`\n${failed ? "✗" : "✓"} email-composer-tests: ${failed} failed`);
   process.exit(failed ? 1 : 0);

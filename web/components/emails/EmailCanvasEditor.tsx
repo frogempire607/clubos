@@ -14,7 +14,7 @@ import {
 } from "react";
 import { EditorContent, ReactNodeViewRenderer, useEditor, type Editor } from "@tiptap/react";
 import { BubbleMenu } from "@tiptap/react/menus";
-import { NodeSelection, TextSelection } from "@tiptap/pm/state";
+import { NodeSelection, Selection, TextSelection } from "@tiptap/pm/state";
 import {
   AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowUp, Bold, Copy, GripVertical, Italic,
   Link as LinkIcon, List, ListOrdered, Palette, Plus, Redo2, Trash2, Underline as UnderlineIcon, Undo2,
@@ -116,6 +116,13 @@ const EmailCanvasEditor = forwardRef<EmailCanvasHandle, Props>(function EmailCan
         "aria-multiline": "true",
       },
       handleKeyDown: (_view, e) => menuKeyRef.current(e),
+    },
+    // Start with the cursor in the first text, not with the first block
+    // selected: a body that opens with the logo would otherwise open with
+    // the logo's settings panel showing.
+    onCreate: ({ editor: ed }) => {
+      const sel = Selection.findFrom(ed.state.doc.resolve(0), 1, true);
+      if (sel) ed.view.dispatch(ed.state.tr.setSelection(sel).setMeta("addToHistory", false));
     },
     onUpdate: ({ editor: ed }) => onChangeRef.current(blocksFromDoc(ed.getJSON())),
   });
@@ -405,7 +412,7 @@ const EmailCanvasEditor = forwardRef<EmailCanvasHandle, Props>(function EmailCan
           >
             <Plus className="h-3.5 w-3.5" /> Insert
           </button>
-          <TokenPicker label="Insert field" onInsert={(s) => insertField(s)} />
+          <TokenPicker label="Insert field" align="left" onInsert={(s) => insertField(s)} />
           <div className="ml-auto flex items-center">
             <button type="button" aria-label="Undo" title="Undo (Cmd/Ctrl+Z)" className={tb}
               disabled={!editor?.can().undo()} onClick={() => editor?.chain().focus().undo().run()}>

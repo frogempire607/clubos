@@ -14,10 +14,14 @@ export function TokenPicker({
   onInsert,
   label = "Insert field",
   className = "",
+  align = "right",
 }: {
   onInsert: (syntax: string) => void;
   label?: string;
   className?: string;
+  /** Which edge the list lines up with — "left" for a button near the left
+   *  edge, or the list runs off a phone screen. */
+  align?: "left" | "right";
 }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
@@ -52,7 +56,7 @@ export function TokenPicker({
       {open && (
         <div
           role="menu"
-          className="absolute z-30 mt-1 w-80 max-h-96 overflow-y-auto rounded-xl border border-app-border bg-surface shadow-lg p-1 right-0"
+          className={`absolute z-30 mt-1 w-80 max-w-[calc(100vw-2rem)] max-h-96 overflow-y-auto rounded-xl border border-app-border bg-surface shadow-lg p-1 ${align === "left" ? "left-0" : "right-0"}`}
         >
           {groupedTokens().map((group) => (
             <div key={group.source} className="mb-1 last:mb-0">
