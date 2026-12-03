@@ -13,6 +13,7 @@ import { resolveChargeablePaymentMethodId } from "@/lib/memberCard";
 import { writeBillingAudit } from "@/lib/billingAudit";
 import { sendPaymentReceiptEmail } from "@/lib/email";
 import { getAppBaseUrl } from "@/lib/baseUrl";
+import { balanceFeeTxFields } from "@/lib/stripeTruth";
 
 export const BUNDLE_PAYMENT_METHODS = ["CARD", "CASH", "CHECK", "PAY_LATER"] as const;
 export type BundlePaymentMethod = (typeof BUNDLE_PAYMENT_METHODS)[number];
@@ -226,7 +227,7 @@ export async function chargeBundlePurchaseSavedCard(purchaseId: string): Promise
           paymentMethod: "STRIPE",
           paymentSource: "STRIPE",
           reconciliationStatus: "VERIFIED",
-          ...(bt ? { stripeFeeAmount: bt.fee / 100, netAmount: bt.net / 100 } : {}),
+          ...balanceFeeTxFields(bt),
           txDate: new Date(),
         },
         select: { id: true },
