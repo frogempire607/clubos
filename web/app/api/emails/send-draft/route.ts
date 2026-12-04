@@ -27,6 +27,7 @@ import { dispatchAnnouncement } from "@/lib/announcementDispatch";
 import { validateEmailBlocks } from "@/lib/emailBlocks";
 import { notEditableReason } from "@/lib/emailDrafts";
 import type { HouseholdMode } from "@/lib/emailRecipients";
+import { NEW_EMAIL_INLINE_MAX, shouldQueueOnly } from "@/lib/emailSendProgress";
 
 export const maxDuration = 60;
 
@@ -94,9 +95,20 @@ export async function POST(req: Request) {
 
   // The sender of record is whoever pressed Send — their limits apply.
   await prisma.announcement.update({ where: { id: draft.id }, data: { senderUserId: session.user.id } });
-  const result = await dispatchAnnouncement({ announcementId: draft.id, actorUserId: session.user.id });
+  // Past NEW_EMAIL_INLINE_MAX people this only queues: rows are rendered
+  // and handed to the email-queue worker, and the answer comes back in
+  // seconds. Delivering 142 emails inline is what timed out on 2026-12-04.
+  const result = await dispatchAnnouncement({ announcementId: draft.id, actorUserId: session.user.id, inlineMax: NEW_EMAIL_INLINE_MAX });
   if (!result.ok) {
     return NextResponse.json({ error: result.reason ?? "Send failed.", status: result.status }, { status: result.status === "SENT" ? 409 : 400 });
   }
-  return NextResponse.json({ ok: true, status: result.status, sendBatchId: result.sendBatchId, counts: result.counts });
+  const queued = shouldQueueOnly(result.counts?.willSendRows ?? check.send.length, NEW_EMAIL_INLINE_MAX);
+  return NextResponse.json({
+    ok: true,
+    status: result.status,
+    sendBatchId: result.sendBatchId,
+    counts: result.counts,
+    count: result.counts?.willSendRows ?? check.send.length,
+    queued,
+  });
 }

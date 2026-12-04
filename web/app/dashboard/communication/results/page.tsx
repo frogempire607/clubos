@@ -10,6 +10,8 @@ import Link from "next/link";
 import { Mail, Clock, PenSquare } from "lucide-react";
 import { batchStateLabel, type BatchState } from "@/lib/emailResults";
 import PageHeader from "@/components/PageHeader";
+import BatchProgress from "@/components/emails/BatchProgress";
+import { PROGRESS_POLL_MS } from "@/lib/emailSendProgress";
 
 interface Batch {
   sendBatchId: string;
@@ -77,13 +79,24 @@ export default function EmailResultsListPage() {
   };
 
   useEffect(() => {
-    fetch("/api/emails/batches")
-      .then(async (r) => {
-        if (!r.ok) throw new Error((await r.json()).error ?? "Failed to load");
-        return r.json();
-      })
-      .then((d) => setBatches(d.batches))
-      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const load = async () => {
+      try {
+        const r = await fetch("/api/emails/batches", { cache: "no-store" });
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? "Failed to load");
+        const d = await r.json();
+        if (stop) return;
+        const list: Batch[] = Array.isArray(d.batches) ? d.batches : [];
+        setBatches(list);
+        // Live progress: refresh while any send still has queued emails.
+        if (list.some((b) => b.state === "SENDING")) timer = setTimeout(load, PROGRESS_POLL_MS);
+      } catch (e) {
+        if (!stop) setError(e instanceof Error ? e.message : String(e));
+      }
+    };
+    load();
+    return () => { stop = true; if (timer) clearTimeout(timer); };
   }, []);
 
   if (error) return <div className="p-8 text-sm text-red-600">{error}</div>;
@@ -168,6 +181,9 @@ export default function EmailResultsListPage() {
                   {batchStateLabel(b.state)}
                 </span>
               </div>
+              {b.state === "SENDING" ? (
+                <BatchProgress counts={b.counts} compact />
+              ) : (
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-text-muted">
                 <span><strong className="text-text-primary">{b.counts.sent}</strong> sent</span>
                 <span><strong className="text-text-primary">{b.counts.delivered}</strong> delivered</span>
@@ -181,6 +197,7 @@ export default function EmailResultsListPage() {
                 {b.counts.bounced > 0 && <span className="text-red-700"><strong>{b.counts.bounced}</strong> bounced</span>}
                 {b.counts.failed > 0 && <span className="text-red-700"><strong>{b.counts.failed}</strong> failed</span>}
               </div>
+              )}
             </Link>
           ))}
         </div>

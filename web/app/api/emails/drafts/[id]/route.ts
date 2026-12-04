@@ -29,7 +29,7 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
     select: {
       id: true, title: true, previewText: true, bodyJson: true, body: true,
       householdMode: true, audienceFilters: true, status: true,
-      fromName: true, replyTo: true, updatedAt: true,
+      fromName: true, replyTo: true, updatedAt: true, scheduledFor: true,
     },
   });
   if (!row) return NextResponse.json({ error: "Draft not found." }, { status: 404 });
@@ -52,6 +52,7 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
         fromName: row.fromName,
         replyTo: row.replyTo,
         status: row.status,
+        scheduledFor: row.scheduledFor,
         editable: draftIsEditable(row.status),
         notEditableReason: draftIsEditable(row.status) ? null : notEditableReason(row.status),
         savedAt: row.updatedAt,

@@ -32,6 +32,7 @@ import { extractTokensFromBlocks, interpolateBlocks, interpolateString, resolveM
 import { enqueueEmailSendRows, INLINE_DISPATCH_MAX, type EnqueueRow } from "@/lib/enqueueEmailSend";
 import { contactPersonalization, readStoredPick, type RecipientPick } from "@/lib/emailRecipientPick";
 import { loadSenderContext, resolvePick } from "@/lib/emailRecipientPickServer";
+import { mapWithConcurrency, RENDER_CONCURRENCY, shouldQueueOnly } from "@/lib/emailSendProgress";
 
 export interface DispatchAnnouncementResult {
   ok: boolean;
@@ -70,6 +71,13 @@ interface DispatchTarget {
 export async function dispatchAnnouncement(args: {
   announcementId: string;
   actorUserId: string | null;
+  /**
+   * Above this many recipients, rows are queued for the email-queue
+   * worker instead of sent inline. Defaults to INLINE_DISPATCH_MAX; the
+   * New email page passes NEW_EMAIL_INLINE_MAX (20) so a person waiting
+   * on the button never waits on per-row delivery.
+   */
+  inlineMax?: number;
 }): Promise<DispatchAnnouncementResult> {
   const { announcementId, actorUserId } = args;
 
@@ -290,15 +298,17 @@ export async function dispatchAnnouncement(args: {
   // AND leaves the Announcement stuck in SENDING because sendBatchId
   // is set only after the loop. Below the threshold we keep the
   // inline path so small blasts show immediate results.
-  const useQueueOnly = targets.length > INLINE_DISPATCH_MAX;
+  const useQueueOnly = shouldQueueOnly(targets.length, args.inlineMax ?? INLINE_DISPATCH_MAX);
 
   if (useQueueOnly) {
-    const enqueueRows: EnqueueRow[] = [];
-    for (const t of targets) {
+    // Rendered in parallel: one after another this took ~170ms a row, and
+    // 142 rows ran the request past the platform's time limit after the
+    // work was done but before it could answer (2026-12-04).
+    const enqueueRows: EnqueueRow[] = await mapWithConcurrency<DispatchTarget, EnqueueRow>(targets, RENDER_CONCURRENCY, async (t) => {
       const row = await personalize(t);
       const unsubscribeUrl = buildUnsubscribeUrl(club.id, t.recipientEmail);
       const rendered = await render(row.blocks, unsubscribeUrl);
-      enqueueRows.push({
+      return {
         kind: "ANNOUNCEMENT",
         recipientEmail: t.recipientEmail,
         recipientUserId: t.recipientUserId,
@@ -315,8 +325,8 @@ export async function dispatchAnnouncement(args: {
         announcementId,
         sentByUserId: actorUserId,
         listUnsubscribeUrl: unsubscribeUrl,
-      });
-    }
+      };
+    });
     const enq = await enqueueEmailSendRows(club.id, enqueueRows);
     // Stamp the announcement as SENT (handoff complete) + persist the
     // batch id so a re-fire attempt from the schedule route or a

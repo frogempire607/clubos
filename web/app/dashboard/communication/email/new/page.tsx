@@ -31,6 +31,7 @@ import {
   type RecipientPick,
 } from "@/lib/emailRecipientPick";
 import { sendTestEmail } from "@/lib/emailTestSendClient";
+import { sendWithRecovery, SEND_REQUEST_TIMEOUT_MS, type SendOutcome, type SendResponse } from "@/lib/emailSendProgress";
 
 const EmailComposer = nextDynamic(() => import("@/components/EmailComposer"), {
   ssr: false,
@@ -378,12 +379,29 @@ function SendStep({ summary, subject, hasRecipients, ensureSaved, back, editReci
   const [at, setAt] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [done, setDone] = useState<{ scheduled: string | null; batchId: string | null; count: number } | null>(null);
+  const [done, setDone] = useState<Exclude<SendOutcome, { kind: "not_sent" }> | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [rechecking, setRechecking] = useState(false);
+  const draftIdRef = useRef<string | null>(null);
 
   const scheduledDate = useMemo(() => (at ? new Date(at) : null), [at]);
   const scheduleValid = !!scheduledDate && !Number.isNaN(scheduledDate.getTime()) && scheduledDate.getTime() > Date.now() + 60_000;
   const count = summary?.count ?? 0;
+
+  // The email's status right now, read from the server — the only thing
+  // that may decide "it went out" or "it didn't" after a request failed.
+  const readStatus = async (id: string) => {
+    const r = await fetch(`/api/emails/drafts/${encodeURIComponent(id)}`, { cache: "no-store" });
+    if (!r.ok) throw new Error("status unavailable");
+    const b = await r.json();
+    return { status: typeof b?.draft?.status === "string" ? b.draft.status : null, scheduledFor: b?.draft?.scheduledFor ?? null };
+  };
+
+  const settle = (outcome: SendOutcome) => {
+    if (outcome.kind === "not_sent") { setErr(outcome.error); setDone(null); return; }
+    setErr(null);
+    setDone(outcome);
+  };
 
   const go = async () => {
     setBusy(true);
@@ -391,46 +409,48 @@ function SendStep({ summary, subject, hasRecipients, ensureSaved, back, editReci
     try {
       const id = await ensureSaved();
       if (!id) { setErr("The draft could not be saved. Check your connection and try again."); return; }
-      const r = await fetch("/api/emails/send-draft", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ draftId: id, scheduledFor: when === "later" && scheduledDate ? scheduledDate.toISOString() : null }),
+      draftIdRef.current = id;
+      const outcome = await sendWithRecovery({
+        announcementId: id,
+        post: async (): Promise<SendResponse> => {
+          // Stop waiting at 30s and ask for the status instead: a request
+          // the platform kills never answers, and the email may be out.
+          const ctrl = new AbortController();
+          const timer = setTimeout(() => ctrl.abort(), SEND_REQUEST_TIMEOUT_MS);
+          try {
+            const r = await fetch("/api/emails/send-draft", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ draftId: id, scheduledFor: when === "later" && scheduledDate ? scheduledDate.toISOString() : null }),
+              signal: ctrl.signal,
+            });
+            const body = await r.json().catch(() => null);
+            return { ok: r.ok, status: r.status, body };
+          } finally {
+            clearTimeout(timer);
+          }
+        },
+        getStatus: () => readStatus(id),
       });
-      const body = await r.json().catch(() => ({}));
-      if (!r.ok) { setErr(typeof body?.error === "string" ? body.error : "Send failed."); return; }
-      setDone({
-        scheduled: body.status === "SCHEDULED" ? body.scheduledFor : null,
-        batchId: typeof body.sendBatchId === "string" ? body.sendBatchId : null,
-        count: body.count ?? body.counts?.willSendRows ?? count,
-      });
-    } catch {
-      setErr("Send failed — check your connection. Nothing was sent twice: retrying is safe.");
+      settle(outcome);
     } finally {
       setBusy(false);
       setConfirming(false);
     }
   };
 
-  if (done) {
-    return (
-      <div className="bg-surface border border-app-border rounded-xl p-6 space-y-3">
-        <p className="text-lg font-semibold text-text-primary flex items-center gap-2"><Check className="h-5 w-5 text-brand" />
-          {done.scheduled ? "Scheduled" : "Sending"}
-        </p>
-        <p className="text-sm text-text-muted">
-          {done.scheduled
-            ? `“${subject}” will go to ${summary?.label ?? "your recipients"} on ${new Date(done.scheduled).toLocaleString()}. The group is checked again then, so new registrants are included and anyone who unsubscribes is not.`
-            : `“${subject}” is going to ${done.count} ${done.count === 1 ? "person" : "people"}.`}
-        </p>
-        <div className="flex gap-2 flex-wrap">
-          <Link href={done.batchId ? `/dashboard/communication/results/${encodeURIComponent(done.batchId)}` : "/dashboard/communication/results"} className="text-sm px-3 py-2 rounded-lg bg-brand text-white hover:bg-brand-hover">
-            {done.scheduled ? "See scheduled emails" : "See results"}
-          </Link>
-          <Link href="/dashboard/communication/email/new" className="text-sm px-3 py-2 rounded-lg border border-app-border hover:bg-app-bg">Write another</Link>
-        </div>
-      </div>
-    );
-  }
+  const recheck = async () => {
+    const id = draftIdRef.current;
+    if (!id) return;
+    setRechecking(true);
+    try {
+      settle(await sendWithRecovery({ announcementId: id, post: async () => { throw new Error("check only"); }, getStatus: () => readStatus(id) }));
+    } finally {
+      setRechecking(false);
+    }
+  };
+
+  if (done) return <SendDone outcome={done} subject={subject} summary={summary} fallbackCount={count} recheck={recheck} rechecking={rechecking} />;
 
   return (
     <div className="space-y-4">
@@ -491,6 +511,80 @@ function SendStep({ summary, subject, hasRecipients, ensureSaved, back, editReci
         </div>
       )}
       {when === "later" && at && !scheduleValid && <p className="text-sm text-text-muted">Pick a time at least a minute from now.</p>}
+    </div>
+  );
+}
+
+// After Send. Every branch here comes from the server — a 2xx answer, or
+// the email's status read back after the request failed — so the page
+// never says "failed" about an email that went out, and never offers a
+// Send button for one that may have.
+function SendDone({ outcome, subject, summary, fallbackCount, recheck, rechecking }: {
+  outcome: Exclude<SendOutcome, { kind: "not_sent" }>;
+  subject: string;
+  summary: RecipientSummary | null;
+  fallbackCount: number;
+  recheck: () => void;
+  rechecking: boolean;
+}) {
+  const people = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
+  const batchHref = (id: string | null) => (id ? `/dashboard/communication/results/${encodeURIComponent(id)}` : "/dashboard/communication/results");
+
+  let title: string;
+  let text: string;
+  let href = "/dashboard/communication/results";
+  let linkLabel = "Open Sent";
+  let icon = <Check className="h-5 w-5 text-brand" />;
+
+  switch (outcome.kind) {
+    case "scheduled":
+      title = "Scheduled";
+      text = `“${subject}” will go to ${summary?.label ?? "your recipients"}${outcome.scheduledFor ? ` on ${new Date(outcome.scheduledFor).toLocaleString()}` : ""}. The group is checked again then, so new registrants are included and anyone who unsubscribes is not.`;
+      linkLabel = "See scheduled emails";
+      break;
+    case "sent": {
+      const n = outcome.count ?? fallbackCount;
+      href = batchHref(outcome.batchId);
+      linkLabel = "Watch it on Sent";
+      if (outcome.queued) {
+        title = outcome.count === null ? "Sent — delivering now" : `Sending to ${people(n)}`;
+        text = outcome.count === null
+          ? `“${subject}” went out and is being delivered. Sent shows each email as it's delivered. Don't send it again.`
+          : `“${subject}” is queued for ${people(n)}. Delivery takes a few minutes; Sent shows each email as it goes.`;
+      } else {
+        title = "Sent";
+        text = `“${subject}” went to ${people(n)}.`;
+        linkLabel = "See results";
+      }
+      break;
+    }
+    case "sending":
+      title = "Sending — still being prepared";
+      text = `“${subject}” was started and is still being prepared. Check Sent in a minute. Don't send it again.`;
+      href = batchHref(outcome.batchId);
+      linkLabel = "Open Sent";
+      icon = <Loader2 className="h-5 w-5 text-brand animate-spin" />;
+      break;
+    case "unknown":
+      title = "We couldn't confirm it";
+      text = `${outcome.error} Sending it again could reach people twice.`;
+      icon = <Clock className="h-5 w-5 text-orange-accent" />;
+      break;
+  }
+
+  return (
+    <div className="bg-surface border border-app-border rounded-xl p-6 space-y-3" role="status">
+      <p className="text-lg font-semibold text-text-primary flex items-center gap-2">{icon}{title}</p>
+      <p className="text-sm text-text-muted">{text}</p>
+      <div className="flex gap-2 flex-wrap">
+        <Link href={href} className="text-sm px-3 py-2 rounded-lg bg-brand text-white hover:bg-brand-hover">{linkLabel}</Link>
+        {(outcome.kind === "unknown" || outcome.kind === "sending") && (
+          <button type="button" onClick={recheck} disabled={rechecking} className="inline-flex items-center gap-1.5 text-sm px-3 py-2 rounded-lg border border-app-border hover:bg-app-bg disabled:opacity-50">
+            {rechecking && <Loader2 className="h-4 w-4 animate-spin" />} Check again
+          </button>
+        )}
+        <Link href="/dashboard/communication/email/new" className="text-sm px-3 py-2 rounded-lg border border-app-border hover:bg-app-bg">Write another</Link>
+      </div>
     </div>
   );
 }
