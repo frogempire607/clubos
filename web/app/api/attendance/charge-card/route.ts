@@ -14,6 +14,7 @@ import { writeBillingAudit } from "@/lib/billingAudit";
 import { getAppBaseUrl } from "@/lib/baseUrl";
 import type Stripe from "stripe";
 import { ACTIVE_GUARDIAN_LINK } from "@/lib/familyAccess";
+import { balanceFeeTxFields, splitBalanceFees } from "@/lib/stripeTruth";
 
 // Attendance "Charge saved card" — a REAL Stripe charge on the club's
 // connected account against the family's saved payment method.
@@ -348,7 +349,7 @@ export async function POST(req: Request) {
         paymentMethod: "STRIPE",
         paymentSource: "STRIPE",
         reconciliationStatus: "VERIFIED",
-        ...(bt ? { stripeFeeAmount: bt.fee / 100, netAmount: bt.net / 100 } : {}),
+        ...balanceFeeTxFields(bt),
         notes: data.notes || null,
         txDate: new Date(),
       },
@@ -395,7 +396,8 @@ export async function POST(req: Request) {
       discountedBase: quote.finalPrice,
       processingFee: quote.processingFee,
       total: quote.totalCharged,
-      stripeFee: bt ? bt.fee / 100 : null,
+      stripeFee: splitBalanceFees(bt).stripeFee,
+      platformFee: splitBalanceFees(bt).platformFee,
     },
     note: `Saved-card attendance charge confirmed by Stripe (${contextName}).`,
   });

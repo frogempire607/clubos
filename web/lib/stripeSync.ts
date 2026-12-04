@@ -8,6 +8,7 @@ import { mirrorFromStripePrice, type MirrorResult } from "@/lib/stripePlanChange
 import { writeBillingAudit } from "@/lib/billingAudit";
 import { recordSubscriptionEvent, SUBSCRIPTION_EVENT_KIND, SUBSCRIPTION_EVENT_SOURCE } from "@/lib/subscriptionEvents";
 import { resumeMembership } from "@/lib/membershipPause";
+import { splitBalanceFees } from "@/lib/stripeTruth";
 
 /**
  * Stripe → AthletixOS reconciliation (Phase B of the payments loop).
@@ -450,7 +451,7 @@ export type ChargeComparison = {
   /** Local rows claiming Stripe money that match NO Stripe charge. */
   unmatchedLocal: Array<{ transactionId: string; amount: number; description: string | null; createdAt: string }>;
   /** Matched rows still missing exact fee/net (backfillable safely). */
-  feeGaps: Array<{ transactionId: string; chargeId: string; fee: number; net: number }>;
+  feeGaps: Array<{ transactionId: string; chargeId: string; fee: number; net: number; platformFee?: number | null }>;
   /** Multiple local rows sharing one Stripe payment — double-counted revenue. */
   duplicates: Array<{ key: string; transactionIds: string[] }>;
   /** Stripe refunds with no local REFUNDED row. */
@@ -495,6 +496,7 @@ export async function compareClubCharges(clubId: string): Promise<ChargeComparis
       stripePaymentIntentId: true,
       stripeInvoiceId: true,
       stripeFeeAmount: true,
+      platformFee: true,
     },
   });
   const byId = new Map<string, typeof localRows>();
@@ -534,8 +536,10 @@ export async function compareClubCharges(clubId: string): Promise<ChargeComparis
             ? ((ch as unknown as { invoice: string }).invoice)
             : ((ch as unknown as { invoice?: { id?: string } }).invoice?.id ?? null);
         const bt = ch.balance_transaction;
-        const fee = bt && typeof bt === "object" ? bt.fee / 100 : null;
-        const net = bt && typeof bt === "object" ? bt.net / 100 : null;
+        const split = splitBalanceFees(bt && typeof bt === "object" ? bt : null);
+        const fee = split.stripeFee;
+        const net = split.net;
+        const platformFee = split.platformFee;
 
         const local =
           byId.get(ch.id)?.[0] ?? (piId ? byId.get(piId)?.[0] : undefined) ?? (invId ? byId.get(invId)?.[0] : undefined);
@@ -543,7 +547,7 @@ export async function compareClubCharges(clubId: string): Promise<ChargeComparis
           result.matched++;
           claimed.add(local.id);
           if (local.stripeFeeAmount == null && fee != null && net != null) {
-            result.feeGaps.push({ transactionId: local.id, chargeId: ch.id, fee, net });
+            result.feeGaps.push({ transactionId: local.id, chargeId: ch.id, fee, net, platformFee });
           }
         } else {
           result.missingLocal.push({
@@ -627,7 +631,12 @@ export async function fillChargeFees(
     if (!row || row.stripeFeeAmount != null) continue;
     await prisma.transaction.update({
       where: { id: row.id },
-      data: { stripeFeeAmount: g.fee, netAmount: g.net, stripeChargeId: g.chargeId },
+      data: {
+        stripeFeeAmount: g.fee,
+        netAmount: g.net,
+        stripeChargeId: g.chargeId,
+        ...(g.platformFee != null ? { platformFee: g.platformFee } : {}),
+      },
     });
     await prisma.billingAuditLog.create({
       data: {
@@ -636,7 +645,7 @@ export async function fillChargeFees(
         actorUserId,
         action: "TRANSACTION_FEES_FILLED",
         before: { transactionId: row.id, stripeFeeAmount: null },
-        after: { transactionId: row.id, stripeFeeAmount: g.fee, netAmount: g.net, stripeChargeId: g.chargeId },
+        after: { transactionId: row.id, stripeFeeAmount: g.fee, platformFee: g.platformFee ?? null, netAmount: g.net, stripeChargeId: g.chargeId },
         note: "Exact Stripe fee/net filled from the charge's balance transaction (reconciliation).",
       },
     });

@@ -20,6 +20,7 @@ import { sendEmail, sendPaymentReceiptEmail, receiptDiscountLine } from "@/lib/e
 import { recordDiscountUse } from "@/lib/discounts";
 import { getAppBaseUrl } from "@/lib/baseUrl";
 import { registrationReturnUrl } from "@/lib/registrationUrl";
+import { balanceFeeTxFields } from "@/lib/stripeTruth";
 
 export type AutoChargeOutcome =
   | "succeeded"
@@ -124,7 +125,7 @@ async function recordSuccess(reg: RegForCharge, pi: Stripe.PaymentIntent, totalC
         paymentMethod: "STRIPE",
         paymentSource: "STRIPE",
         reconciliationStatus: "VERIFIED",
-        ...(bt ? { stripeFeeAmount: bt.fee / 100, netAmount: bt.net / 100 } : {}),
+        ...balanceFeeTxFields(bt),
         txDate: new Date(),
       },
       select: { id: true },
