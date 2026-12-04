@@ -560,7 +560,7 @@ function SendDone({ outcome, subject, summary, fallbackCount, recheck, recheckin
     }
     case "sending":
       title = "Sending — still being prepared";
-      text = `“${subject}” was started and is still being prepared. Check Sent in a minute. Don't send it again.`;
+      text = `“${subject}” was started and is still being prepared. Check Sent in a minute; if it stopped partway, it's finished automatically within about 15 minutes, without sending anyone a second copy. Don't send it again.`;
       href = batchHref(outcome.batchId);
       linkLabel = "Open Sent";
       icon = <Loader2 className="h-5 w-5 text-brand animate-spin" />;

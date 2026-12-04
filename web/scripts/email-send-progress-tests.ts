@@ -23,6 +23,9 @@ import {
   sendWithRecovery,
   batchProgress,
   batchIdFor,
+  isStuckSending,
+  stuckSendingCutoff,
+  STUCK_SENDING_AFTER_MS,
   type SendResponse,
 } from "../lib/emailSendProgress";
 
@@ -200,6 +203,42 @@ async function main() {
     const bar = src("components/emails/BatchProgress.tsx");
     check("progress names all four states", ["queued", "sent", "delivered", "bounced"].every((w) => bar.includes(`</strong> ${w}`)));
     check("progress text is not below 12px", !/text-\[(\d|1[01])px\]/.test(bar));
+  }
+
+  console.log("\nAn email stuck in SENDING is finished, never sent twice");
+  {
+    const now = new Date("2026-12-04T00:30:00Z");
+    const ago = (min: number) => new Date(now.getTime() - min * 60_000);
+    check("stuck threshold is 10 minutes", STUCK_SENDING_AFTER_MS === 10 * 60_000);
+    check("cutoff is now − 10 min", stuckSendingCutoff(now).getTime() === ago(10).getTime());
+    check("SENDING, no batch, 11 min old → stuck", isStuckSending({ status: "SENDING", sendBatchId: null, updatedAt: ago(11) }, now));
+    check("SENDING, no batch, 2 min old → still in progress, left alone", !isStuckSending({ status: "SENDING", sendBatchId: null, updatedAt: ago(2) }, now));
+    check("SENT with a batch → not stuck", !isStuckSending({ status: "SENT", sendBatchId: `ann-${ID}`, updatedAt: ago(60) }, now));
+    check("SENDING with a batch (handed off) → not stuck", !isStuckSending({ status: "SENDING", sendBatchId: `ann-${ID}`, updatedAt: ago(60) }, now));
+    check("deleted → not stuck", !isStuckSending({ status: "SENDING", sendBatchId: null, updatedAt: ago(60), deletedAt: ago(30) }, now));
+    check("a draft is never 'stuck'", !isStuckSending({ status: "DRAFT", sendBatchId: null, updatedAt: ago(60) }, now));
+
+    const dispatch = src("lib/announcementDispatch.ts");
+    const claim = dispatch.slice(dispatch.indexOf("const claim = await prisma.announcement.updateMany"), dispatch.indexOf("if (claim.count === 0)"));
+    check("the claim stays atomic: one conditional updateMany", claim.includes("updateMany") && claim.includes("sendBatchId: null"));
+    check("the claim takes stuck SENDING only when asked, and only older than the cutoff",
+      claim.includes('args.reclaimStuckBefore ? [{ status: "SENDING", updatedAt: { lt: args.reclaimStuckBefore } }] : []'));
+    check("a fresh SENDING claim bumps updatedAt (a live send is never 'stuck')", claim.includes("updatedAt: new Date()"));
+    check("batch id is deterministic per email, so rows already written collide", dispatch.includes("const sendBatchId = `ann-${announcementId}`;"));
+    check("queued rows carry the dedupe key the unique index checks", dispatch.includes("dedupeKey: t.dedupeKey,"));
+    check("a collision on enqueue counts as duplicate, never re-inserted", src("lib/enqueueEmailSend.ts").includes("result.duplicate++"));
+
+    const cron = src("app/api/cron/email-queue/route.ts");
+    check("queue worker looks for stuck SENDING emails past the cutoff",
+      cron.includes('status: "SENDING", sendBatchId: null, updatedAt: { lt: stuckBefore }') && cron.includes("stuckSendingCutoff(new Date())"));
+    check("…and re-claims with the same cutoff", cron.includes("reclaimStuckBefore: stuckBefore"));
+    check("…queueing every row, never delivering inline in the worker", cron.includes("inlineMax: 0"));
+    check("…a few per tick", /take: 10,\s*select: \{ id: true \},\s*\}\);\s*const recoveredResults/.test(cron));
+    check("…and reports what it recovered", cron.includes("stuckRecovered: recoveredResults"));
+    check("New email (user-driven) never re-claims a stuck email", !src("app/api/emails/send-draft/route.ts").includes("reclaimStuckBefore"));
+    check("queue path with cutoff 0 queues any non-empty send", shouldQueueOnly(1, 0));
+    const page = src("app/dashboard/communication/email/new/page.tsx");
+    check("the 'still being prepared' message says it finishes on its own", page.includes("it's finished automatically within about 15 minutes"));
   }
 
   console.log(`\n${pass} passed, ${failures.length} failed`);

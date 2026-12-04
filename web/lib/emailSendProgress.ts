@@ -162,5 +162,27 @@ export function batchProgress(c: ProgressCounts): BatchProgress {
   };
 }
 
+// ── Emails stuck in SENDING ────────────────────────────────────────────
+//
+// dispatchAnnouncement claims an email (DRAFT/SCHEDULED → SENDING) before
+// it builds the rows and stamps SENT + sendBatchId after. A request killed
+// in between left the email SENDING forever: nothing finished it, nothing
+// put it back. No send request lives anywhere near this long (the platform
+// kills functions within a minute), so SENDING with no batch past this age
+// means the request that claimed it is dead. The email-queue worker
+// re-claims it and finishes queueing. Rows the dead request already wrote
+// share the deterministic batch id ann-<id>, so the (sendBatchId,
+// dedupeKey) unique index refuses them a second time: nobody gets it twice.
+export const STUCK_SENDING_AFTER_MS = 10 * 60_000;
+
+export function stuckSendingCutoff(now: Date): Date {
+  return new Date(now.getTime() - STUCK_SENDING_AFTER_MS);
+}
+
+/** Pure mirror of the claim's WHERE, for tests and for the cron's pick. */
+export function isStuckSending(a: { status: string; sendBatchId: string | null; updatedAt: Date; deletedAt?: Date | null }, now: Date): boolean {
+  return a.status === "SENDING" && !a.sendBatchId && !a.deletedAt && a.updatedAt.getTime() < stuckSendingCutoff(now).getTime();
+}
+
 /** How often the Sent pages refresh while something is still queued. */
 export const PROGRESS_POLL_MS = 10_000;

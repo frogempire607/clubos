@@ -78,6 +78,12 @@ export async function dispatchAnnouncement(args: {
    * on the button never waits on per-row delivery.
    */
   inlineMax?: number;
+  /**
+   * Also claim an email stuck in SENDING (no batch) since before this
+   * time — the request that claimed it died. Only the email-queue worker
+   * passes this. See STUCK_SENDING_AFTER_MS in lib/emailSendProgress.
+   */
+  reclaimStuckBefore?: Date;
 }): Promise<DispatchAnnouncementResult> {
   const { announcementId, actorUserId } = args;
 
@@ -89,8 +95,11 @@ export async function dispatchAnnouncement(args: {
     where: {
       id: announcementId,
       deletedAt: null,
-      status: { in: ["DRAFT", "SCHEDULED"] },
       sendBatchId: null,
+      OR: [
+        { status: { in: ["DRAFT", "SCHEDULED"] } },
+        ...(args.reclaimStuckBefore ? [{ status: "SENDING", updatedAt: { lt: args.reclaimStuckBefore } }] : []),
+      ],
     },
     data: { status: "SENDING", updatedAt: new Date() },
   });

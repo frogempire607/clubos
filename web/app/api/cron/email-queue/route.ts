@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
 import { sendClubEmail, type EmailKind } from "@/lib/sendClubEmail";
 import { dispatchAnnouncement } from "@/lib/announcementDispatch";
+import { stuckSendingCutoff } from "@/lib/emailSendProgress";
 
 // POST|GET /api/cron/email-queue
 //
@@ -159,6 +160,30 @@ async function handle(req: Request) {
     }
   }
 
+  // Emails stuck in SENDING: the request that claimed them was killed
+  // before it stamped a batch (lib/emailSendProgress STUCK_SENDING_AFTER_MS).
+  // Re-claim and finish queueing. inlineMax 0 = queue every row, never
+  // deliver inline here; the next tick drains them. Rows the dead request
+  // already wrote are refused by the (sendBatchId, dedupeKey) index, so no
+  // one is emailed twice.
+  const stuckBefore = stuckSendingCutoff(new Date());
+  const stuck = await prisma.announcement.findMany({
+    where: { deletedAt: null, status: "SENDING", sendBatchId: null, updatedAt: { lt: stuckBefore } },
+    orderBy: { updatedAt: "asc" },
+    take: 10,
+    select: { id: true },
+  });
+  const recoveredResults: Array<{ id: string; outcome: string; reason?: string }> = [];
+  for (const a of stuck) {
+    try {
+      const result = await dispatchAnnouncement({ announcementId: a.id, actorUserId: null, inlineMax: 0, reclaimStuckBefore: stuckBefore });
+      recoveredResults.push({ id: a.id, outcome: result.ok ? "recovered" : "skipped", reason: result.reason });
+      if (result.ok) console.warn(`[email-queue] finished an email stuck in SENDING: ${a.id}`);
+    } catch (err) {
+      recoveredResults.push({ id: a.id, outcome: "failed", reason: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
   return NextResponse.json({
     ok: true,
     drained: rows.length,
@@ -166,6 +191,7 @@ async function handle(req: Request) {
     results,
     announcementsFired: dueAnnouncements.length,
     announcementResults,
+    stuckRecovered: recoveredResults,
   });
 }
 
