@@ -95,14 +95,24 @@ export default async function EmbeddedCalendarPage(context: {
                   borderRadius: 10,
                   padding: "8px 12px",
                   marginBottom: 6,
-                  background: "#fff",
+                  background: item.canceled ? "#fafaf9" : "#fff",
                 }}
               >
-                <div style={{ fontSize: 14, fontWeight: 600, color: "#1c1917" }}>{item.title}</div>
+                <div style={{
+                  fontSize: 14,
+                  fontWeight: 600,
+                  color: item.canceled ? "#78716c" : "#1c1917",
+                  textDecoration: item.canceled ? "line-through" : "none",
+                }}>{item.title}</div>
                 <div style={{ fontSize: 12, color: "#78716c" }}>
                   {fmtTime(item.startsAt, kindIsWallClockUTC(item.kind), clubTz)} – {fmtTime(item.endsAt, kindIsWallClockUTC(item.kind), clubTz)}
                   {item.location ? ` · ${item.location}` : ""}
                 </div>
+                {item.canceled && (
+                  <div style={{ fontSize: 12, fontWeight: 600, color: "#b91c1c", marginTop: 2 }}>
+                    {item.cancelReason ? `Canceled — ${item.cancelReason}` : "Canceled"}
+                  </div>
+                )}
               </div>
             ))}
           </div>

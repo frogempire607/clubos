@@ -71,6 +71,12 @@ export type FeedItem = {
   // are true instants. Lets the HTML embed render class times in UTC (their
   // true wall clock) regardless of the server's timezone.
   kind: "class" | "event" | "private";
+  /** The club cancelled this class day. Emitted with STATUS:CANCELLED in the
+   *  ICS (RFC 5545) so subscribed calendar apps strike through the entry
+   *  rather than quietly dropping it; the HTML embed shows the same. */
+  canceled?: boolean;
+  /** Owner's reason, appended to the ICS description and the embed footer. */
+  cancelReason?: string | null;
 };
 
 /** Fetch calendar items for a scope. Window: 30 days back, 180 forward. */
@@ -122,7 +128,9 @@ export async function feedItems(
     prisma.classSession.findMany({
       where: {
         clubId,
-        canceled: false,
+        // Cancelled days stay in the feed, flagged — calendar apps strike
+        // them through so families aren't quietly left thinking a class will
+        // run (follow-up from docs/OPEN-TASKS §5).
         startsAt: { gte: from, lte: to },
         recurringClass: { visibility: { in: classVisibility } },
       },
@@ -130,6 +138,8 @@ export async function feedItems(
         id: true,
         startsAt: true,
         endsAt: true,
+        canceled: true,
+        cancelReason: true,
         recurringClass: { select: { name: true, description: true, location: { select: { name: true } } } },
       },
     }),
@@ -184,12 +194,14 @@ export async function feedItems(
   for (const s of classSessions) {
     items.push({
       uid: `class-${s.id}`,
-      title: s.recurringClass.name,
+      title: s.canceled ? `Canceled: ${s.recurringClass.name}` : s.recurringClass.name,
       startsAt: s.startsAt,
       endsAt: s.endsAt,
       description: s.recurringClass.description,
       location: s.recurringClass.location?.name ?? null,
       kind: "class",
+      canceled: s.canceled,
+      cancelReason: s.cancelReason,
     });
   }
   for (const b of privateBookings) {
@@ -273,7 +285,16 @@ export function buildIcs(
       `DTEND:${icsDate(endsAt)}`,
       `SUMMARY:${icsEscape(item.title)}`,
     );
-    if (item.description) lines.push(`DESCRIPTION:${icsEscape(item.description)}`);
+    // Cancelled class days: STATUS:CANCELLED (RFC 5545 §3.8.1.11) so
+    // subscribed calendars strike them through; TRANSP:TRANSPARENT so a
+    // cancelled slot does not block that time on busy searches.
+    if (item.canceled) {
+      lines.push("STATUS:CANCELLED", "TRANSP:TRANSPARENT");
+    }
+    const descParts: string[] = [];
+    if (item.canceled) descParts.push(item.cancelReason ? `Canceled: ${item.cancelReason}` : "Canceled");
+    if (item.description) descParts.push(item.description);
+    if (descParts.length) lines.push(`DESCRIPTION:${icsEscape(descParts.join("\n\n"))}`);
     if (item.location) lines.push(`LOCATION:${icsEscape(item.location)}`);
     lines.push("END:VEVENT");
   }

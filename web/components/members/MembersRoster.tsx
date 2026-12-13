@@ -564,9 +564,8 @@ export default function MembersRoster({
           setBulkMessaging(ids);
           return;
         }
-        // Email selected → New email, prefilled with these people. (This
-        // used to open BulkEmailModal in place; one compose page now serves
-        // every entry point, so the selection is handed over instead.)
+        // Email selected → New email, prefilled with these people. One compose
+        // page serves every entry point, so the selection is handed over.
         //
         // The ids are the QUERY-SCOPED resolution, so "Select all N matching"
         // emails all N, not the page. They open New email as a "people" pick;

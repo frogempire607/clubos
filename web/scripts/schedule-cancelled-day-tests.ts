@@ -128,7 +128,35 @@ section("the bookings list keeps a cancelled booked day", () => {
 section("what was deliberately left alone", () => {
   check("booking a cancelled day is still refused by the server", /canceled:\s*false/.test(src("app/api/member/classes/book/route.ts")));
   check("checking in to a cancelled day is still refused by the server", /canceled:\s*false/.test(src("app/api/member/checkin/[id]/route.ts")));
-  check("the calendar subscription feed still leaves cancelled days out", /canceled:\s*false/.test(src("lib/calendarFeed.ts")));
+});
+
+section("the calendar subscription feed shows cancelled days as 'Canceled'", () => {
+  const feed = src("lib/calendarFeed.ts");
+  check(
+    "the classSessions query no longer filters cancelled=false",
+    !/prisma\.classSession\.findMany\([\s\S]{0,400}canceled:\s*false/.test(feed),
+  );
+  check(
+    "cancelled sessions carry the flag + reason into the feed item",
+    /canceled:\s*s\.canceled/.test(feed) && /cancelReason:\s*s\.cancelReason/.test(feed),
+  );
+  check(
+    "the SUMMARY is prefixed 'Canceled:' when the day is cancelled",
+    /s\.canceled\s*\?\s*`Canceled: \$\{s\.recurringClass\.name\}`/.test(feed),
+  );
+  check(
+    "ICS emits STATUS:CANCELLED + TRANSP:TRANSPARENT (RFC 5545)",
+    /STATUS:CANCELLED/.test(feed) && /TRANSP:TRANSPARENT/.test(feed),
+  );
+  check(
+    "the reason reaches the DESCRIPTION when the family is allowed to see it",
+    /`Canceled: \$\{item\.cancelReason\}`/.test(feed),
+  );
+  const embed = src("app/cal/[clubId]/[token]/page.tsx");
+  check(
+    "the HTML embed strikes cancelled entries through and notes the reason",
+    /line-through/.test(embed) && /Canceled —/.test(embed),
+  );
 });
 
 console.log(`\n${pass} passed, ${failures.length} failed`);
