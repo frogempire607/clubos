@@ -648,5 +648,9 @@ export async function GET(req: Request) {
       durationMin: type.durationMin,
       basePrice: Number(type.basePrice),
     })),
+    /** IANA timezone of the club. Class times are stored wall-clock-pinned to
+     *  UTC and events are true instants — the client needs this to render
+     *  either in the club's day frame. null = not set (pre-timezone fallback). */
+    clubTimezone: clubRow?.timezone ?? null,
   });
 }

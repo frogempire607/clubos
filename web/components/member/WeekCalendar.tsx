@@ -2,35 +2,32 @@
 
 // Desktop week grid (2c) — 7 day columns with colored event chips, plus
 // ‹ Today › paging. Presentational: items in, chip clicks out.
+//
+// Day cells and item bucketing are in the CLUB's day frame (clubTimezone,
+// the IANA string on Club.timezone). A class stored as 7:30 PM wall-clock-
+// pinned-to-UTC and a true-instant event at 5 PM ET both land on the right
+// day for a parent viewing from any timezone (lib/clubTime).
 
 import { useState } from "react";
-import { kindIsWallClockUTC } from "@/lib/datetime";
+import { clubFrame, clubFrameNow, clubSameDay, clubFriendlyTime } from "@/lib/clubTime";
 
 export type CalItem = {
   id: string;
   title: string;
   startsAt: string;
   // "class" times are wall-clock pinned to UTC; everything else is a true
-  // instant. Drives whether the chip time renders in UTC or device-local so a
-  // member sees the same time the owner scheduled. Optional → defaults local.
+  // instant. Drives which frame the chip time and day bucketing use.
   kind?: "class" | "event";
   color: string;
   textColor: string;
 };
 
-function startOfWeek(d: Date): Date {
-  const out = new Date(d);
-  out.setHours(0, 0, 0, 0);
-  out.setDate(out.getDate() - out.getDay());
-  return out;
-}
-
-function sameDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  );
+/** Start of the Sunday-of-week in the club's frame, as a Date whose UTC
+ *  components equal the club wall-clock. */
+function startOfWeekClub(now: Date, tz: string | null): Date {
+  const n = clubFrameNow(tz, now);
+  const dow = n.getUTCDay();
+  return new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate() - dow));
 }
 
 const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -38,27 +35,25 @@ const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 export default function WeekCalendar({
   items,
   onSelect,
+  clubTimezone,
 }: {
   items: CalItem[];
   onSelect?: (item: CalItem) => void;
+  /** IANA. null = pre-timezone fallback (classes read as UTC, events as local). */
+  clubTimezone: string | null;
 }) {
-  const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()));
-  const today = new Date();
+  const tz = clubTimezone;
+  const [weekStart, setWeekStart] = useState(() => startOfWeekClub(new Date(), tz));
+  const todayClub = clubFrameNow(tz, new Date());
   const days = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(weekStart);
-    d.setDate(d.getDate() + i);
-    return d;
+    return new Date(Date.UTC(weekStart.getUTCFullYear(), weekStart.getUTCMonth(), weekStart.getUTCDate() + i));
   });
 
   function shift(weeks: number) {
-    setWeekStart((prev) => {
-      const next = new Date(prev);
-      next.setDate(next.getDate() + weeks * 7);
-      return next;
-    });
+    setWeekStart((prev) => new Date(Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth(), prev.getUTCDate() + weeks * 7)));
   }
 
-  const weekLabel = weekStart.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const weekLabel = weekStart.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
   return (
     <div className="pcard p-4">
@@ -75,7 +70,7 @@ export default function WeekCalendar({
           </button>
           <button
             type="button"
-            onClick={() => setWeekStart(startOfWeek(new Date()))}
+            onClick={() => setWeekStart(startOfWeekClub(new Date(), tz))}
             className="px-2 py-1 rounded-lg hover:bg-stone-100 font-medium"
           >
             Today
@@ -99,10 +94,13 @@ export default function WeekCalendar({
       </div>
       <div className="grid grid-cols-7 gap-1.5">
         {days.map((day) => {
-          const isToday = sameDay(day, today);
+          const isToday =
+            day.getUTCFullYear() === todayClub.getUTCFullYear() &&
+            day.getUTCMonth() === todayClub.getUTCMonth() &&
+            day.getUTCDate() === todayClub.getUTCDate();
           const dayItems = items
-            .filter((it) => sameDay(new Date(it.startsAt), day))
-            .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
+            .filter((it) => clubSameDay(it.startsAt, day, it.kind ?? "event", tz))
+            .sort((a, b) => clubFrame(a.startsAt, a.kind ?? "event", tz).getTime() - clubFrame(b.startsAt, b.kind ?? "event", tz).getTime());
           return (
             <div
               key={day.toISOString()}
@@ -117,15 +115,10 @@ export default function WeekCalendar({
                 className="text-xs font-bold"
                 style={{ color: isToday ? "var(--club-accent)" : "#78716C" }}
               >
-                {day.getDate()}
+                {day.getUTCDate()}
               </span>
               {dayItems.map((it) => {
-                const time = new Date(it.startsAt)
-                  .toLocaleTimeString("en-US", {
-                    hour: "numeric",
-                    minute: "2-digit",
-                    ...(kindIsWallClockUTC(it.kind ?? "event") ? { timeZone: "UTC" } : {}),
-                  })
+                const time = clubFriendlyTime(it.startsAt, it.kind ?? "event", tz)
                   .replace(":00", "")
                   .replace(" ", "")
                   .toLowerCase();

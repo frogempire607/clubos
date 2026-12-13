@@ -23,6 +23,10 @@ export type ClubBrand = {
   name: string;
   logoUrl: string | null;
   primaryColor: string | null;
+  /** IANA timezone. Classes are wall-clock-pinned to UTC and events are true
+   *  instants — the member portal uses this to render both in the club's day
+   *  frame (lib/clubTime). null = not set: pre-timezone fallback. */
+  timezone: string | null;
 };
 
 let _brandCache: ClubBrand | null = null;
@@ -35,7 +39,12 @@ function fetchBrand(): Promise<ClubBrand | null> {
     .then((r) => (r.ok ? r.data : null))
     .then((d) => {
       if (!d) return null;
-      _brandCache = { name: d.name, logoUrl: d.logoUrl ?? null, primaryColor: d.primaryColor ?? null };
+      _brandCache = {
+        name: d.name,
+        logoUrl: d.logoUrl ?? null,
+        primaryColor: d.primaryColor ?? null,
+        timezone: typeof d.timezone === "string" ? d.timezone : null,
+      };
       return _brandCache;
     })
     .catch(() => null);

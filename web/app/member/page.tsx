@@ -25,8 +25,8 @@ import {
   isFamilyScope,
   familyEligible,
 } from "@/lib/activeProfile";
-import { Skeleton } from "@/components/member/ui";
-import { friendlyDateTime } from "@/lib/friendlyDate";
+import { Skeleton, useClubBrand } from "@/components/member/ui";
+import { clubFriendlyDateTime } from "@/lib/clubTime";
 
 type Booking = {
   id: string;
@@ -387,6 +387,9 @@ function UpcomingBookings({
   whoById?: Map<string, string>;
 }) {
   const upcoming = bookings.filter((b) => UPCOMING_STATUSES.has(b.status));
+  // Events and privates are true instants; render each in the club's clock
+  // so a traveling parent sees "Today · 5 PM" when the club clock says so.
+  const tz = useClubBrand()?.timezone ?? null;
 
   return (
     <div className="pcard p-5">
@@ -405,7 +408,7 @@ function UpcomingBookings({
                   <p className="text-sm font-medium text-stone-900 truncate">{b.event.name}</p>
                   <p className="text-xs text-stone-400">
                     {whoById?.get(b.id) ? `${whoById.get(b.id)} · ` : ""}
-                    {friendlyDateTime(b.event.startsAt)}
+                    {clubFriendlyDateTime(b.event.startsAt, b.kind === "private" ? "private" : "event", tz)}
                   </p>
                 </div>
                 <span

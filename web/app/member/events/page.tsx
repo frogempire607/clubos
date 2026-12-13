@@ -12,6 +12,7 @@ import { CardSkeleton } from "@/components/member/ui";
 import { spotsText } from "@/lib/eventDetailsView";
 import { eventDetailsPath } from "@/lib/memberErrorText";
 import { rememberScroll, restoreScroll } from "@/lib/scrollMemory";
+import { clubDatePillParts, clubFriendlyDate, clubFriendlyTime } from "@/lib/clubTime";
 
 // Events (Book → Events). A list to browse; every card opens the event's
 // details screen (/member/events/[id]), and registering starts from there,
@@ -66,6 +67,9 @@ export default function MemberEventsPage() {
   const [info, setInfo] = useState("");
   const [bundles, setBundles] = useState<BundleCard[]>([]);
   const [payPrompt, setPayPrompt] = useState<(PayPromptData & { bundleId: string }) | null>(null);
+  // IANA — needed to render event instants in the club's clock from any
+  // viewer tz. null = pre-timezone fallback.
+  const [clubTz, setClubTz] = useState<string | null>(null);
 
   // Old links (?event=<id>[&memberId=]) — the Schedule page's former hand-off,
   // the public event page, emails — now open the details screen.
@@ -90,6 +94,7 @@ export default function MemberEventsPage() {
           setIsActiveMember(!!d.isActiveMember);
           setHasMemberProfile(d.hasMemberProfile);
           setAccessible(d.accessible || []);
+          if (typeof d.clubTimezone === "string") setClubTz(d.clubTimezone);
           if (!selectedMemberId && d.contextMemberId) setSelectedMemberId(d.contextMemberId);
         } else {
           setError("Couldn't load events. Please try again.");
@@ -230,7 +235,6 @@ export default function MemberEventsPage() {
         <ul className="space-y-3">
           {events.map((e) => {
             const c = evColor(e);
-            const start = new Date(e.startsAt);
             const booked = bookings.find((b) => b.eventId === e.id);
             const accepted = (e.pricingOptions || []).filter((p) => p.type === "membership" && p.membershipId).map((p) => p.membershipId as string);
             const covered = accepted.length > 0 && activeMembershipIds.some((id) => accepted.includes(id));
@@ -249,8 +253,8 @@ export default function MemberEventsPage() {
                 >
                   <div className="flex items-start gap-4">
                     <div className="w-14 rounded-lg flex flex-col items-center justify-center flex-shrink-0 py-2" style={{ background: c.bg, color: c.fg }}>
-                      <span className="text-[12px] uppercase font-medium opacity-80">{start.toLocaleString("en-US", { month: "short" })}</span>
-                      <span className="text-xl font-bold leading-none">{start.getDate()}</span>
+                      <span className="text-[12px] uppercase font-medium opacity-80">{clubDatePillParts(e.startsAt, "event", clubTz).month}</span>
+                      <span className="text-xl font-bold leading-none">{clubDatePillParts(e.startsAt, "event", clubTz).day}</span>
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap mb-1">
@@ -264,9 +268,9 @@ export default function MemberEventsPage() {
                         )}
                       </div>
                       <p className="text-xs text-stone-500">
-                        {start.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })}
+                        {clubFriendlyDate(e.startsAt, "event", clubTz, { relative: false, weekday: true })}
                         {" · "}
-                        {start.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
+                        {clubFriendlyTime(e.startsAt, "event", clubTz)}
                         {e.location ? ` · ${e.location.name}` : ""}
                         {spots ? ` · ${spots}` : ""}
                       </p>

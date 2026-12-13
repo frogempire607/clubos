@@ -28,20 +28,33 @@ import { refundPolicyView, type RefundPolicyEvent } from "@/lib/eventRefundPolic
 import { CANCELED_LABEL, bookingIsActionable, classBookingState, isPastBooking, isUpcomingBooking } from "@/lib/memberClassCancel";
 
 // Classes store the owner's wall clock pinned to UTC; events/privates are true
-// instants. Render each in the right frame so My Bookings matches the schedule
-// and the owner dashboard (task: fix calendar time mismatch).
-function timeOpts(kind: Booking["kind"]): Intl.DateTimeFormatOptions {
+// instants. Render each in the CLUB's clock so a traveling parent (or any
+// viewer outside the club's tz) sees the club's day and hour, not her own.
+// Fixes the DST bug reported 2026-12-13 (parent portal showed class on yesterday).
+function timeOpts(kind: Booking["kind"], clubTz: string | null): Intl.DateTimeFormatOptions {
   return {
     hour: "numeric",
     minute: "2-digit",
-    ...(kindIsWallClockUTC(kind ?? "event") ? { timeZone: "UTC" as const } : {}),
+    ...(kindIsWallClockUTC(kind ?? "event")
+      ? { timeZone: "UTC" as const }
+      : clubTz
+        ? { timeZone: clubTz }
+        : {}),
   };
 }
 function dateOpts(
   kind: Booking["kind"],
+  clubTz: string | null,
   base: Intl.DateTimeFormatOptions,
 ): Intl.DateTimeFormatOptions {
-  return { ...base, ...(kindIsWallClockUTC(kind ?? "event") ? { timeZone: "UTC" as const } : {}) };
+  return {
+    ...base,
+    ...(kindIsWallClockUTC(kind ?? "event")
+      ? { timeZone: "UTC" as const }
+      : clubTz
+        ? { timeZone: clubTz }
+        : {}),
+  };
 }
 
 type Booking = {
@@ -743,7 +756,7 @@ export default function BookingsPanel({ showContextNote = false }: { showContext
                   return (
                     <tr key={b.id} className="border-t border-stone-100">
                       <td className="px-4 py-3 text-[12.5px] font-semibold text-stone-900 whitespace-nowrap">
-                        {new Date(b.event.startsAt).toLocaleDateString("en-US", dateOpts(b.kind, { month: "short", day: "numeric" }))}
+                        {new Date(b.event.startsAt).toLocaleDateString("en-US", dateOpts(b.kind, clubTz, { month: "short", day: "numeric" }))}
                       </td>
                       {family && (
                         <td className="px-4 py-3 text-[12.5px] font-semibold text-stone-700 whitespace-nowrap">
@@ -753,7 +766,7 @@ export default function BookingsPanel({ showContextNote = false }: { showContext
                       <td className="px-4 py-3">
                         <div className={`text-[13px] font-semibold ${b.dayCanceled ? "text-stone-500 line-through" : "text-stone-900"}`}>{b.event.name}</div>
                         <div className="text-[12px] text-stone-500">
-                          {new Date(b.event.startsAt).toLocaleTimeString("en-US", timeOpts(b.kind))}
+                          {new Date(b.event.startsAt).toLocaleTimeString("en-US", timeOpts(b.kind, clubTz))}
                           {b.coach ? ` · ${b.coach}` : ""}
                         </div>
                         {b.kind === "event" && refundLine(b, clubTz) && (
@@ -795,9 +808,9 @@ export default function BookingsPanel({ showContextNote = false }: { showContext
                       className="w-12 h-12 rounded-lg flex flex-col items-center justify-center flex-shrink-0 text-base font-bold leading-none"
                       style={{ background: c.bg, color: c.fg }}
                     >
-                      {new Date(b.event.startsAt).toLocaleDateString("en-US", dateOpts(b.kind, { day: "numeric" }))}
+                      {new Date(b.event.startsAt).toLocaleDateString("en-US", dateOpts(b.kind, clubTz, { day: "numeric" }))}
                       <span className="text-[12px] font-extrabold mt-0.5 tracking-wide">
-                        {new Date(b.event.startsAt).toLocaleDateString("en-US", dateOpts(b.kind, { month: "short" })).toUpperCase()}
+                        {new Date(b.event.startsAt).toLocaleDateString("en-US", dateOpts(b.kind, clubTz, { month: "short" })).toUpperCase()}
                       </span>
                     </div>
                     <div className="flex-1 min-w-0">
@@ -825,13 +838,13 @@ export default function BookingsPanel({ showContextNote = false }: { showContext
                         </span>
                       </div>
                       <p className="text-xs text-stone-500">
-                        {new Date(b.event.startsAt).toLocaleDateString("en-US", dateOpts(b.kind, {
+                        {new Date(b.event.startsAt).toLocaleDateString("en-US", dateOpts(b.kind, clubTz, {
                           weekday: "long", month: "long", day: "numeric",
                         }))}
                         {" · "}
-                        {new Date(b.event.startsAt).toLocaleTimeString("en-US", timeOpts(b.kind))}
+                        {new Date(b.event.startsAt).toLocaleTimeString("en-US", timeOpts(b.kind, clubTz))}
                         {" – "}
-                        {new Date(b.event.endsAt).toLocaleTimeString("en-US", timeOpts(b.kind))}
+                        {new Date(b.event.endsAt).toLocaleTimeString("en-US", timeOpts(b.kind, clubTz))}
                         {b.coach ? ` · Coach ${b.coach}` : ""}
                       </p>
                       {b.kind === "event" && refundLine(b, clubTz) && (
