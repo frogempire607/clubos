@@ -15,13 +15,14 @@ export async function GET(req: Request) {
   const now = new Date();
   const requestedMemberId = new URL(req.url).searchParams.get("memberId");
 
-  const [rows, ctx] = await Promise.all([
+  const [rows, ctx, club] = await Promise.all([
     prisma.event.findMany({
       where: memberVisibleEventWhere(session.user.clubId, now, { upcomingOnly: true }),
       orderBy: { startsAt: "asc" },
       include: MEMBER_EVENT_INCLUDE,
     }),
     loadMemberEventContext(session, requestedMemberId),
+    prisma.club.findUnique({ where: { id: session.user.clubId }, select: { timezone: true } }),
   ]);
 
   return NextResponse.json({
@@ -32,5 +33,8 @@ export async function GET(req: Request) {
     accessible: ctx.accessible,
     contextMemberId: ctx.member?.id ?? null,
     hasMemberProfile: ctx.accessible.length > 0,
+    // Events are TRUE INSTANTS — the client renders them in the club's day
+    // frame so a traveling parent sees the club's hour, not her own tz.
+    clubTimezone: club?.timezone ?? null,
   });
 }

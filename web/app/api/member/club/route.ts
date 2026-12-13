@@ -30,6 +30,10 @@ export async function GET() {
       appTextAlign: true,
       appHomeContent: true,
       brandedAppConfig: true,
+      // IANA timezone. Class times are wall-clock pinned to UTC and events
+      // are true instants; both must render in this zone to match the club's
+      // clock from any viewer. null = not set (pre-timezone fallback).
+      timezone: true,
       // Active donation/support links so the member home can surface a
       // "Support the club" card. Only links with a destination URL are
       // shown (clickable). Read-only — members never edit these.

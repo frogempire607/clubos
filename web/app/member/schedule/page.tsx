@@ -21,8 +21,16 @@ import {
   familyEligible,
   FAMILY_SCOPE,
 } from "@/lib/activeProfile";
-import { friendlyDate, friendlyTimeRange, friendlyTime, datePillParts } from "@/lib/friendlyDate";
-import { kindIsWallClockUTC } from "@/lib/datetime";
+import {
+  clubFriendlyDate,
+  clubFriendlyTime,
+  clubFriendlyTimeRange,
+  clubDatePillParts,
+  clubSameDay,
+  clubFrame,
+  clubSpanLabel,
+} from "@/lib/clubTime";
+import { wallClockUTCToInstant } from "@/lib/datetime";
 import SegmentedControl from "@/components/member/SegmentedControl";
 import AthleteRail, { useAthleteProfiles } from "@/components/member/AthleteRail";
 import BookingsPanel from "@/components/member/BookingsPanel";
@@ -100,6 +108,9 @@ type ScheduleResponse = {
   activeMembershipNames: string[];
   items: ScheduleItem[];
   privateOfferings: PrivateOffering[];
+  /** IANA. Classes are wall-clock-pinned to UTC and events are true instants
+   *  — both render in the club's day frame via lib/clubTime. */
+  clubTimezone?: string | null;
 };
 
 const filters = [
@@ -108,16 +119,17 @@ const filters = [
   { key: "event", label: "Events" },
 ] as const;
 
-// Classes are wall-clock pinned to UTC; events are true instants. Render each
-// in the right frame so a member sees the same time the owner set (task: fix
-// calendar time mismatch). kindIsWallClockUTC("class") === true.
-function formatTimeRange(item: ScheduleItem) {
-  return friendlyTimeRange(item.startsAt, item.endsAt, kindIsWallClockUTC(item.kind));
+// Classes are wall-clock pinned to UTC; events are true instants. Both render
+// in the CLUB's day frame (lib/clubTime). Fixes the DST bug reported
+// 2026-12-13: at 7:31 PM EST (= past midnight UTC) a 7:30 PM class read as
+// "Yesterday" because the old helper compared the stamp's UTC day against
+// the viewer's UTC day.
+function formatTimeRange(item: ScheduleItem, tz: string | null) {
+  return clubFriendlyTimeRange(item.startsAt, item.endsAt, item.kind, tz);
 }
 
-// Group/section header — friendly + relative ("Today", "Tomorrow", "Sat, Jun 21").
-function formatLongDate(item: ScheduleItem) {
-  return friendlyDate(item.startsAt, { relative: true, weekday: true }, kindIsWallClockUTC(item.kind));
+function formatLongDate(item: ScheduleItem, tz: string | null) {
+  return clubFriendlyDate(item.startsAt, item.kind, tz, { relative: true, weekday: true });
 }
 
 // Day-window quick filters so parents can answer "what's on this week?" fast.
@@ -170,13 +182,10 @@ function registeredLine(item: ScheduleItem, contextFirstName: string | null): st
   return null;
 }
 
-/** "Fri, Nov 6 – Mon, Nov 9" for an event that runs over several days. */
-function spanLabel(item: ScheduleItem): string | null {
+/** "Fri, Nov 6 – Mon, Nov 9" for an event that runs over several days, in the club's day frame. */
+function spanLabel(item: ScheduleItem, tz: string | null): string | null {
   if (item.kind !== "event") return null;
-  const a = new Date(item.startsAt), b = new Date(item.endsAt);
-  if (a.toDateString() === b.toDateString()) return null;
-  const f = (d: Date) => d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
-  return `${f(a)} – ${f(b)}`;
+  return clubSpanLabel(item.startsAt, item.endsAt, item.kind, tz);
 }
 
 function itemColors(item: ScheduleItem) {
@@ -188,28 +197,20 @@ function itemColors(item: ScheduleItem) {
   };
 }
 
-function sameDay(a: Date, b: Date): boolean {
-  return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate()
-  );
-}
-
-function ItemCard({ item, onClick, family = false, contextFirstName = null }: { item: ScheduleItem; onClick: () => void; family?: boolean; contextFirstName?: string | null }) {
+function ItemCard({ item, onClick, family = false, contextFirstName = null, tz }: { item: ScheduleItem; onClick: () => void; family?: boolean; contextFirstName?: string | null; tz: string | null }) {
   const c = itemColors(item);
   const reg = item.canceled ? null : registeredLine(item, contextFirstName);
-  const span = spanLabel(item);
+  const span = spanLabel(item, tz);
   const multi = (item.sessions?.length ?? 0) > 1;
   return (
     <button onClick={onClick} className="w-full text-left pcard pcard-hover p-4">
       <div className="flex items-start gap-4">
         <div className="w-14 rounded-lg py-2 flex flex-col items-center justify-center flex-shrink-0" style={c}>
           <span className="text-[12px] uppercase font-semibold opacity-80">
-            {datePillParts(item.startsAt, kindIsWallClockUTC(item.kind)).month}
+            {clubDatePillParts(item.startsAt, item.kind, tz).month}
           </span>
           <span className="text-2xl font-bold leading-none">
-            {datePillParts(item.startsAt, kindIsWallClockUTC(item.kind)).day}
+            {clubDatePillParts(item.startsAt, item.kind, tz).day}
           </span>
         </div>
         <div className="flex-1 min-w-0">
@@ -223,7 +224,7 @@ function ItemCard({ item, onClick, family = false, contextFirstName = null }: { 
             )}
           </div>
           <p className="text-sm text-stone-600">
-            {span ?? `${formatLongDate(item)} · ${formatTimeRange(item)}`}
+            {span ?? `${formatLongDate(item, tz)} · ${formatTimeRange(item, tz)}`}
             {multi ? ` · ${item.sessions!.length} sessions` : ""}
             {item.location ? ` · ${item.location}` : ""}
             {item.capacity ? (item.capacity - item.filled <= 0 ? " · Full" : ` · ${item.capacity - item.filled} ${item.capacity - item.filled === 1 ? "spot" : "spots"} left`) : ""}
@@ -378,11 +379,15 @@ function ScheduleInner() {
   }, [selected?.id]);
 
   // Check-in opens 1h before start, closes 12h after end (server enforces the
-  // same in /api/member/checkin/[id]).
+  // same in /api/member/checkin/[id]). Classes are wall-clock-UTC stamps that
+  // need the club tz to resolve to real instants (see lib/datetime); events
+  // are already instants. Mirrors BookingsPanel.withinCheckinWindow.
   function withinCheckinWindow(item: ScheduleItem): boolean {
     const now = Date.now();
-    const start = new Date(item.startsAt).getTime();
-    const end = new Date(item.endsAt).getTime();
+    const toMs = (s: string) =>
+      item.kind === "class" ? wallClockUTCToInstant(s, tz).getTime() : new Date(s).getTime();
+    const start = toMs(item.startsAt);
+    const end = toMs(item.endsAt);
     return now >= start - 60 * 60_000 && now <= end + 12 * 3_600_000;
   }
 
@@ -435,16 +440,19 @@ function ScheduleInner() {
       .filter((item) => withinWindow(item.startsAt, windowKey));
   }, [data, filter, windowKey, bookedUpcoming]);
 
+  // Club timezone — threads through every date/time render so every surface
+  // reads the club's wall clock, independent of the viewer's zone.
+  const tz: string | null = data?.clubTimezone ?? null;
   const grouped = useMemo(() => {
     const groups: { label: string; items: ScheduleItem[] }[] = [];
     for (const item of items) {
-      const label = formatLongDate(item);
+      const label = formatLongDate(item, tz);
       const group = groups.find((g) => g.label === label);
       if (group) group.items.push(item);
       else groups.push({ label, items: [item] });
     }
     return groups;
-  }, [items]);
+  }, [items, tz]);
 
   // Calendar view feeds: every item (booked + bookable) that passes the kind
   // filter; the window filter only applies to the Agenda list.
@@ -482,10 +490,10 @@ function ScheduleInner() {
     return calendarItems
       .filter((item) =>
         item.sessions && item.sessions.length > 1
-          ? item.sessions.some((s) => sameDay(new Date(s.startsAt), calDay))
-          : sameDay(new Date(item.startsAt), calDay))
-      .sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
-  }, [calendarItems, calDay]);
+          ? item.sessions.some((s) => clubSameDay(s.startsAt, calDay, item.kind, tz))
+          : clubSameDay(item.startsAt, calDay, item.kind, tz))
+      .sort((a, b) => clubFrame(a.startsAt, a.kind, tz).getTime() - clubFrame(b.startsAt, b.kind, tz).getTime());
+  }, [calendarItems, calDay, tz]);
 
   // `target` is always an explicit athlete — never the current selection,
   // which in family scope is a sentinel and in per-child scope is right only
@@ -702,6 +710,7 @@ function ScheduleInner() {
                 <div className="hidden md:grid md:grid-cols-[minmax(0,1fr)_290px] md:gap-4 md:items-start">
                   <WeekCalendar
                     items={calItems}
+                    clubTimezone={tz}
                     onSelect={(ci) => {
                       const item = calendarItems.find((x) => x.id === ci.id.split("::")[0]);
                       if (item) openItem(item);
@@ -725,17 +734,17 @@ function ScheduleInner() {
                               className="w-10 h-[42px] rounded-xl flex flex-col items-center justify-center flex-shrink-0 text-[15px] font-extrabold leading-none"
                               style={c}
                             >
-                              {datePillParts(item.startsAt, kindIsWallClockUTC(item.kind)).day}
+                              {clubDatePillParts(item.startsAt, item.kind, tz).day}
                               <span className="text-[12px] font-extrabold tracking-wide mt-0.5">
-                                {datePillParts(item.startsAt, kindIsWallClockUTC(item.kind)).month}
+                                {clubDatePillParts(item.startsAt, item.kind, tz).month}
                               </span>
                             </span>
                             <span className="min-w-0">
                               <span className={`block text-[12.5px] font-semibold truncate ${item.canceled ? "text-stone-500 line-through" : "text-stone-900"}`}>{item.title}</span>
                               <span className="block text-[12px] text-stone-500 truncate">
-                                {friendlyDate(item.startsAt, { relative: true }, kindIsWallClockUTC(item.kind))}
+                                {clubFriendlyDate(item.startsAt, item.kind, tz, { relative: true })}
                                 {" "}
-                                {friendlyTime(item.startsAt, kindIsWallClockUTC(item.kind))}
+                                {clubFriendlyTime(item.startsAt, item.kind, tz)}
                                 {" · "}
                                 {item.canceled ? "Canceled" : priceLabel(item, family)}
                               </span>
@@ -748,17 +757,17 @@ function ScheduleInner() {
                 </div>
                 {/* Mobile: month grid with dots + tapped-day list (1e). */}
                 <div className="md:hidden space-y-3">
-                  <MonthGrid items={calItems} selectedDate={calDay} onSelectDate={setCalDay} />
+                  <MonthGrid items={calItems} selectedDate={calDay} onSelectDate={setCalDay} clubTimezone={tz} />
                   {calDay && (
                     <>
                       <h2 className="text-xs uppercase tracking-wider text-stone-500 font-semibold px-0.5">
-                        {friendlyDate(calDay.toISOString(), { relative: true, weekday: true })}
+                        {clubFriendlyDate(calDay, "class", tz, { relative: true, weekday: true })}
                       </h2>
                       {calDayItems.length === 0 ? (
                         <p className="text-sm text-stone-400 px-0.5 pb-2">Nothing on this day.</p>
                       ) : (
                         calDayItems.map((item) => (
-                          <ItemCard key={item.id} item={item} family={family} contextFirstName={data?.contextMember?.firstName ?? null} onClick={() => openItem(item)} />
+                          <ItemCard key={item.id} item={item} family={family} contextFirstName={data?.contextMember?.firstName ?? null} tz={tz} onClick={() => openItem(item)} />
                         ))
                       )}
                     </>
@@ -775,7 +784,7 @@ function ScheduleInner() {
                     <div className="space-y-3">
                       {bookedUpcoming.map((item) => (
                         <div key={item.id}>
-                          <ItemCard item={item} family={family} contextFirstName={data?.contextMember?.firstName ?? null} onClick={() => openItem(item)} />
+                          <ItemCard item={item} family={family} contextFirstName={data?.contextMember?.firstName ?? null} tz={tz} onClick={() => openItem(item)} />
                           {/* A cancelled class day has no check-in. */}
                           {!item.canceled && withinCheckinWindow(item) && (
                             <div className="mt-1.5 flex justify-end">
@@ -819,7 +828,7 @@ function ScheduleInner() {
                         <h2 className="text-xs uppercase tracking-wider text-stone-500 font-medium mb-2">{group.label}</h2>
                         <div className="space-y-3">
                           {group.items.map((item) => (
-                            <ItemCard key={item.id} item={item} family={family} contextFirstName={data?.contextMember?.firstName ?? null} onClick={() => openItem(item)} />
+                            <ItemCard key={item.id} item={item} family={family} contextFirstName={data?.contextMember?.firstName ?? null} tz={tz} onClick={() => openItem(item)} />
                           ))}
                         </div>
                       </section>
@@ -889,13 +898,13 @@ function ScheduleInner() {
                 <div className="rounded-xl border border-stone-200 p-4">
                   {selected.sessions && selected.sessions.length > 1 ? (
                     <>
-                      <p className="text-base font-medium text-stone-900">{spanLabel(selected) ?? formatLongDate(selected)}</p>
+                      <p className="text-base font-medium text-stone-900">{spanLabel(selected, tz) ?? formatLongDate(selected, tz)}</p>
                       <ul className="mt-2 space-y-1.5">
                         {selected.sessions.map((s) => (
                           <li key={s.id} className="text-[15px] text-stone-700">
-                            <span className="font-medium text-stone-900">{friendlyDate(s.startsAt, { weekday: true }, false)}</span>
+                            <span className="font-medium text-stone-900">{clubFriendlyDate(s.startsAt, "event", tz, { weekday: true })}</span>
                             {" · "}
-                            {friendlyTimeRange(s.startsAt, s.endsAt, false)}
+                            {clubFriendlyTimeRange(s.startsAt, s.endsAt, "event", tz)}
                             {s.name ? ` · ${s.name}` : ""}
                           </li>
                         ))}
@@ -903,8 +912,8 @@ function ScheduleInner() {
                     </>
                   ) : (
                     <>
-                      <p className="text-base font-medium text-stone-900">{spanLabel(selected) ?? formatLongDate(selected)}</p>
-                      <p className="text-[15px] text-stone-600">{formatTimeRange(selected)}</p>
+                      <p className="text-base font-medium text-stone-900">{spanLabel(selected, tz) ?? formatLongDate(selected, tz)}</p>
+                      <p className="text-[15px] text-stone-600">{formatTimeRange(selected, tz)}</p>
                     </>
                   )}
                 </div>

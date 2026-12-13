@@ -81,6 +81,13 @@ export const GATED = [
   // named ("6:00 PM EST"), never the server's UTC hour; class emails print the
   // class's own wall clock. The clock is a required argument.
   ["scripts/email-time-tests.ts"],
+  // Member portal: dates and times always read the CLUB's day (2026-12-13,
+  // reported after DST ended). A 7:30 PM wall-clock class at 7:31 PM EST
+  // must say "Today", never "Yesterday"; events render the club's hour from
+  // a traveling viewer. Run from TWO viewer zones, on both sides of DST,
+  // and with a club that still has no timezone set (graceful fallback).
+  ["scripts/member-time-tests.ts", [], { TZ: "UTC" }],
+  ["scripts/member-time-tests.ts", [], { TZ: "America/Los_Angeles" }],
   // Audit U3/U4: every data load has a time limit, a failed load shows a
   // "can't reach the server" bar, and Try again re-runs the screen's loads.
   // Saves are never timed out or replayed.
