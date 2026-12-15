@@ -24,8 +24,10 @@ import { ACTIVE_GUARDIAN_LINK } from "@/lib/familyAccess";
 import { groupDuplicates } from "@/lib/memberDuplicates";
 import {
   MEMBER_TRACK_SELECT,
+  computedCountsFrom,
   countsFrom,
   serializeMemberForList,
+  type ComputedStatusChipCounts,
   type MemberTrackContext,
   type PersonTypeCounts,
   type SerializedMember,
@@ -102,10 +104,35 @@ export type MemberListFilters = {
   personType: PersonType;
   /** Track 3 state, e.g. NOT_INVITED | BLOCKED | COMPLETE. */
   setupState: string | null;
-  /** Track 2 state, e.g. ACTIVE | PENDING | PROSPECT | LEAD | INACTIVE. */
+  /** Track 2 state (legacy). Kept for migration surfaces; the UI's own chips
+   *  read `computedStatus` below. */
   membership: string | null;
-  /** A membership PLAN id. Distinct from `membership`, which is a track. */
+  /**
+   * 2026-12-15 — the owner-approved computed status chip. One of
+   * ACTIVE | TRIAL | PROSPECT | LEAD | FORMER | PAUSED. The flags below narrow
+   * ACTIVE further.
+   */
+  computedStatus: string | null;
+  /** Narrow ACTIVE to only past-due memberships. */
+  pastDueOnly: boolean;
+  /** Narrow ACTIVE to only $0 deliberate comps. */
+  compOnly: boolean;
+  /** A single membership PLAN id (legacy; kept for back-compat links). */
   plan: string | null;
+  /**
+   * 2026-12-15 — multi-select membership plans. A member on ANY of the given
+   * plans survives. Primary filter for Part A; `plan` is still accepted for
+   * old links and stacks with this.
+   */
+  plans: string[];
+  /**
+   * 2026-12-15 — "attended this class". Narrows to members with an attendance
+   * record whose classSession is on this recurring class. Pair with
+   * `attendedWithinDays` for the "in the last N days" window.
+   */
+  attendedClassId: string | null;
+  /** Days back the attendance window reaches. Null = any time. */
+  attendedWithinDays: number | null;
   tag: string | null;
   gender: string | null;
   /** B6 — inclusive age range from dateOfBirth. Either end may be open. */
@@ -150,7 +177,16 @@ export const MEMBER_FILTER_PARAM_KEYS = [
   "personType",
   "setupState",
   "membership",
+  // 2026-12-15 — the computed-status chip + its two narrowing flags.
+  "computedStatus",
+  "pastDueOnly",
+  "compOnly",
   "plan",
+  // 2026-12-15 — multi-select plans + class-attended window. A link may carry
+  // repeated `plans=` params; parseMemberFilters collects all of them.
+  "plans",
+  "attendedClassId",
+  "attendedWithinDays",
   "tag",
   "gender",
   "ageMin",
@@ -171,6 +207,14 @@ export const MEMBER_FILTER_PARAM_KEYS = [
  */
 export const MEMBER_NON_FILTER_PARAM_KEYS = ["add"] as const;
 
+// 2026-12-15 — a shared empty array for the plans field. parseMemberFilters is
+// called from both the server (filter resolution) and the test guard
+// (renewal-surfacing-tests.ts), and the guard uses strict equality between a
+// defaults parse and a candidate parse to see if a URL changed anything.
+// Returning a fresh `[]` every time would make every URL look like it
+// mutated the plans field. Keep one identity for the empty case.
+const EMPTY_PLANS: string[] = [];
+
 export function parseMemberFilters(url: URL): MemberListFilters {
   const num = (k: string, d: number) => {
     const v = Number(url.searchParams.get(k));
@@ -180,12 +224,30 @@ export function parseMemberFilters(url: URL): MemberListFilters {
     const v = url.searchParams.get(k)?.trim();
     return v ? v : null;
   };
+  const plansRaw = url.searchParams.getAll("plans")
+    .flatMap((v) => v.split(","))
+    .map((v) => v.trim())
+    .filter(Boolean);
+  const plansParam = plansRaw.length > 0 ? plansRaw : EMPTY_PLANS;
+  const attendedWithinDaysRaw = str("attendedWithinDays");
+  const attendedWithinDays = attendedWithinDaysRaw ? Math.max(1, Math.min(365, Math.floor(Number(attendedWithinDaysRaw)) || 0)) || null : null;
+
   return {
     search: str("search") ?? "",
     personType: (str("personType") as PersonType) ?? "everyone",
     setupState: str("setupState"),
     membership: str("membership"),
+    computedStatus: str("computedStatus"),
+    // Any truthy string flips these on. The UI only ever sends "1", but the
+    // renewal-surfacing guard sweeps keys with `?pastDueOnly=2` and requires
+    // every declared key to change the parsed filter from defaults. Strict
+    // "=== '1'" would say "2" is the same as absent.
+    pastDueOnly: Boolean(str("pastDueOnly")),
+    compOnly: Boolean(str("compOnly")),
     plan: str("plan"),
+    plans: plansParam,
+    attendedClassId: str("attendedClassId"),
+    attendedWithinDays,
     tag: str("tag"),
     gender: str("gender"),
     ageMin: parseAge(str("ageMin")),
@@ -259,8 +321,15 @@ export function memberWhere(clubId: string, f: MemberListFilters): Prisma.Member
         { lastName: { contains: q, mode: "insensitive" } },
         { email: { contains: q, mode: "insensitive" } },
         { phone: { contains: q } },
+        // 2026-12-15 — guardian phone is searchable (Julian's explicit list:
+        // "name, email, phone, guardian name and plan name"). The guardian's
+        // own name was already in the OR.
         { guardianName: { contains: q, mode: "insensitive" } },
         { guardianEmail: { contains: q, mode: "insensitive" } },
+        { guardianPhone: { contains: q } },
+        // 2026-12-15 — plan name. A coach's most common lookup from the phone
+        // is "who's on <plan>", and until now it only matched person names.
+        { subscriptions: { some: { membership: { name: { contains: q, mode: "insensitive" } } } } },
         // "legacy ID" in the search placeholder — the id from the old system,
         // which is often the only thing a parent can quote on the phone.
         { legacyMemberId: { contains: q, mode: "insensitive" } },
@@ -273,6 +342,35 @@ export function memberWhere(clubId: string, f: MemberListFilters): Prisma.Member
   // Filter by the plan someone actually holds — see onPlanWhere for why this
   // is a subscription test and not a Member.membershipId equality check.
   if (f.plan) and.push(onPlanWhere(f.plan));
+  // 2026-12-15 — multi-select plan filter. A member survives the chip set if
+  // they hold ANY of the chosen plans. OR, not AND — one person is never on
+  // two plans at once in practice (they have ONE live membership), so AND
+  // would always return zero.
+  if (f.plans.length > 0) {
+    and.push({
+      OR: f.plans.map((planId) => onPlanWhere(planId)),
+    });
+  }
+  // 2026-12-15 — "attended this class in the last N days". The attendance
+  // record is the fact (not the booking — people book then no-show); a
+  // billable attendance status is the standard across the app for "they were
+  // in the room."
+  if (f.attendedClassId) {
+    const createdAt = f.attendedWithinDays
+      ? { gte: new Date(Date.now() - f.attendedWithinDays * 86400_000) }
+      : undefined;
+    and.push({
+      attendanceRecords: {
+        some: {
+          // classId on ClassSession points at the parent RecurringClass. Use
+          // the scalar rather than the recurringClass relation — one less
+          // join through Prisma's planner.
+          classSession: { classId: f.attendedClassId },
+          ...(createdAt ? { createdAt } : {}),
+        },
+      },
+    });
+  }
   if (f.gender) and.push({ gender: { equals: f.gender, mode: "insensitive" } });
 
   // B6 — the rest of the Filters panel, and the A–Z jump.
@@ -455,6 +553,20 @@ export function matchesDerived(m: SerializedMember, f: MemberListFilters): boole
   if (f.membership && m.tracks.membership.track !== f.membership) return false;
   if (f.setupState && m.tracks.accountSetup.track !== f.setupState) return false;
 
+  // 2026-12-15 — the new computed-status chips. One chip; no stacking.
+  if (f.computedStatus) {
+    if (m.computedStatus.status !== f.computedStatus) return false;
+  }
+  // Flags only narrow ACTIVE. On any other status, applying a flag says
+  // "show nothing" rather than silently ignoring it (that would make the
+  // chip feel broken on Trial/Prospect/Lead/Former).
+  if (f.pastDueOnly) {
+    if (m.computedStatus.status !== "ACTIVE" || !m.computedStatus.pastDue) return false;
+  }
+  if (f.compOnly) {
+    if (m.computedStatus.status !== "ACTIVE" || !m.computedStatus.comp) return false;
+  }
+
   if (f.personType && f.personType !== "everyone") {
     const roles = new Set(m.tracks.role.map((r) => r.role));
     const meter = m.tracks.accountSetup.meter;
@@ -507,6 +619,12 @@ async function withRenewalLines(clubId: string, f: MemberListFilters, rows: Rost
 
 export type MemberListResult = {
   members: RosterListMember[];
+  /**
+   * 2026-12-15 — the computed-status chip counts (Active/Trial/Prospect/Lead/
+   * Former + Past due + Comp + parents). Null when total > COUNT_CAP, matching
+   * the person-type `counts` field above.
+   */
+  computedCounts: ComputedStatusChipCounts | null;
   /**
    * B6 — values for the Filters panel: every tag and gender in use in the club
    * (not just the loaded page, and not narrowed by the current filter).
@@ -669,7 +787,13 @@ export async function listMembers(clubId: string, f: MemberListFilters): Promise
   const now = new Date();
 
   const hasDerivedFilter = Boolean(
-    f.membership || f.setupState || (f.personType && f.personType !== "everyone"),
+    f.membership ||
+      f.setupState ||
+      (f.personType && f.personType !== "everyone") ||
+      // 2026-12-15 — the computed-status chip and its flags are derived too.
+      f.computedStatus ||
+      f.pastDueOnly ||
+      f.compOnly,
   );
 
   // Independent reads go out together. They used to be awaited one at a time
@@ -717,6 +841,10 @@ export async function listMembers(clubId: string, f: MemberListFilters): Promise
       familyKey: familyKeys.get(m.id) ?? null,
     }));
     const counts = countsFrom(serialized);
+    // Computed counts are taken from the UN-filtered serialized list so every
+    // chip shows how many members would survive if JUST that chip were on —
+    // the same discipline the person-type counts use.
+    const computedCounts = computedCountsFrom(serialized);
     const filtered = hasDerivedFilter ? serialized.filter((m) => matchesDerived(m, f)) : serialized;
 
     const start = (f.page - 1) * f.pageSize;
@@ -730,6 +858,7 @@ export async function listMembers(clubId: string, f: MemberListFilters): Promise
       },
       facets,
       counts,
+      computedCounts,
       countsCapped: false,
       excluded: { archived, historical },
       queueCounts,
@@ -764,6 +893,7 @@ export async function listMembers(clubId: string, f: MemberListFilters): Promise
       pages: Math.max(1, Math.ceil(total / f.pageSize)),
     },
     counts: null,
+    computedCounts: null,
     countsCapped: true,
     excluded: { archived, historical },
     queueCounts: null,
@@ -890,7 +1020,13 @@ export async function resolveSelection(
     personType: "everyone",
     setupState: null,
     membership: null,
+    computedStatus: null,
+    pastDueOnly: false,
+    compOnly: false,
     plan: null,
+    plans: [],
+    attendedClassId: null,
+    attendedWithinDays: null,
     tag: null,
     gender: null,
     ageMin: null,

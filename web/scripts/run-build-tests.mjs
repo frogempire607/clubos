@@ -150,6 +150,13 @@ export const GATED = [
   ["scripts/family-fixtures-tests.ts"],
   ["scripts/family-scope-tests.ts"],
   ["scripts/member-tracks-tests.ts"],
+  // 2026-12-15 — owner-approved computed status (Active/Trial/Prospect/Lead/Former
+  // + Past due + Comp flags). lib/computedMemberStatus.ts is the source.
+  ["scripts/computed-member-status-tests.ts"],
+  // 2026-12-15 — the roster-side surface around the computed status: URL
+  // round-trip, derived filter, chip counts. The pure-fn tests above pin the
+  // rules themselves.
+  ["scripts/members-part-a-tests.ts"],
   ["scripts/member-ui-tests.ts", RENDER],
   ["scripts/member-duplicates-tests.ts"],
   ["scripts/member-deletion-tests.ts"],
