@@ -2,13 +2,27 @@
 
 // B16 — the coach's roster grid: rosters across the top, positions down the
 // side, names in the cells. Pending = waiting on the coach; the waitlist sits
-// under the grid. Read-only here — approving, declining and proposing a
-// different spot happen in Approvals and on the event's attendees.
+// under the grid.
+//
+// 2026-12-15 — the read-only screen gained a drag-and-drop move:
+//
+//   · "Unplaced" is now a column at the right of the grid, not a paragraph
+//     at the bottom. Anyone registered without a spot — including staff-
+//     adds that skipped the picker — shows up there.
+//   · Unplaced names are draggable. Every grid cell is a drop target. A
+//     drop POSTs /api/events/[id]/registrations/[regId]/spot which moves
+//     the entry (capacity check in the lock, same discipline as writeEntries
+//     from signup).
+//   · Dragging a placed name back to the Unplaced column clears their spot.
+//
+// Approving / declining / proposing a different spot still happen in the
+// Approvals and event attendees screens — this page is for "move into the
+// weight class" and nothing more.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { Download, ArrowLeft } from "lucide-react";
+import { Download, ArrowLeft, GripVertical } from "lucide-react";
 
 type Person = { entryId: string; registrationId: string; name: string; memberId: string | null; state: "confirmed" | "pending" | "waitlist" };
 type Grid = {
@@ -30,12 +44,25 @@ function Name({ p }: { p: Person }) {
   return p.memberId ? <Link href={`/dashboard/members/${p.memberId}`} className="hover:underline">{body}</Link> : body;
 }
 
+/**
+ * The dragged payload. Only the registrationId travels — the server reads
+ * the event id from the URL and the cell from the drop target. A plain
+ * string keeps this compatible with every browser we support.
+ */
+const DRAG_MIME = "application/x-aox-reg";
+
 export default function RosterGridPage() {
   const { id } = useParams<{ id: string }>();
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState("");
+  // 2026-12-15 — drag/drop state + flash toast. One drop at a time;
+  // overlapping drags re-use the same busy flag so the UI never shows two
+  // concurrent "Moving…" indicators.
+  const [dropBusy, setDropBusy] = useState(false);
+  const [moveErr, setMoveErr] = useState<string | null>(null);
+  const [draggingRegId, setDraggingRegId] = useState<string | null>(null);
 
-  useEffect(() => {
+  const reload = useCallback(() => {
     fetch(`/api/events/${id}/roster`)
       .then(async (r) => {
         const d = await r.json().catch(() => ({}));
@@ -44,6 +71,43 @@ export default function RosterGridPage() {
       })
       .catch(() => setError("Couldn't reach the server."));
   }, [id]);
+
+  useEffect(() => { reload(); }, [reload]);
+
+  // Clear the move-error toast after a few seconds — a stale "Spot is full"
+  // after the coach has already moved the athlete somewhere else reads worse
+  // than nothing.
+  useEffect(() => {
+    if (!moveErr) return;
+    const t = setTimeout(() => setMoveErr(null), 4000);
+    return () => clearTimeout(t);
+  }, [moveErr]);
+
+  const moveTo = useCallback(
+    async (registrationId: string, rosterId: string | null, positionId: string | null) => {
+      if (dropBusy) return;
+      setDropBusy(true);
+      setMoveErr(null);
+      try {
+        const res = await fetch(`/api/events/${id}/registrations/${registrationId}/spot`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rosterId, positionId }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setMoveErr(typeof d.message === "string" ? d.message : "Couldn't move the athlete.");
+          return;
+        }
+        reload();
+      } catch {
+        setMoveErr("Couldn't reach the server.");
+      } finally {
+        setDropBusy(false);
+      }
+    },
+    [id, dropBusy, reload],
+  );
 
   if (error) return <div className="max-w-5xl mx-auto px-4 py-6 text-sm text-red-600">{error}</div>;
   if (!data) return <div className="max-w-5xl mx-auto px-4 py-6"><div className="h-40 rounded-xl border border-app-border bg-surface animate-pulse" /></div>;
@@ -78,6 +142,12 @@ export default function RosterGridPage() {
         )}
       </div>
 
+      {moveErr && (
+        <div className="mb-3 rounded-lg border border-danger-border bg-danger-surface px-3 py-2 text-[13px] text-danger-text" role="status">
+          {moveErr}
+        </div>
+      )}
+
       {empty ? (
         <div className="rounded-xl border border-app-border bg-surface p-8 text-center text-sm text-text-muted">
           This event has no roster yet. Add rosters and positions in the event&apos;s <strong>Roster positions</strong> card.
@@ -91,10 +161,21 @@ export default function RosterGridPage() {
                 {g.columns.map((c) => (
                   <th key={c.id} className="text-left text-xs font-semibold text-text-primary px-3 py-2 border-b border-l border-app-border whitespace-nowrap">{c.label}</th>
                 ))}
+                {/* 2026-12-15 — the Unplaced column lives at the right. One
+                    dedicated header for the whole column; the cell below
+                    spans every row by rendering only once and leaving the
+                    other row's cells empty with a rowSpan trick. */}
+                <th
+                  className="text-left text-xs font-semibold text-text-primary px-3 py-2 border-b border-l border-app-border whitespace-nowrap bg-app-bg"
+                  style={{ minWidth: 220 }}
+                >
+                  Unplaced
+                  <span className="block text-[12px] font-normal text-text-muted">drag into a weight</span>
+                </th>
               </tr>
             </thead>
             <tbody>
-              {g.rows.map((row) => (
+              {g.rows.map((row, rowIdx) => (
                 <tr key={row.position.id} className="align-top">
                   <th scope="row" className="sticky left-0 z-10 bg-surface text-left font-semibold text-text-primary px-3 py-2 border-b border-app-border whitespace-nowrap">
                     {row.position.label}
@@ -102,17 +183,114 @@ export default function RosterGridPage() {
                   </th>
                   {row.cells.map((c) => {
                     const full = c.capacity != null && c.taken >= c.capacity;
+                    const droppable = c.offered !== false;
                     return (
-                      <td key={c.rosterId} className={`px-3 py-2 border-b border-l border-app-border min-w-[140px] ${c.offered === false ? "bg-app-bg" : ""}`}>
+                      <td
+                        key={c.rosterId}
+                        className={`px-3 py-2 border-b border-l border-app-border min-w-[140px] ${
+                          c.offered === false ? "bg-app-bg" : ""
+                        } ${droppable ? "transition-colors" : ""}`}
+                        onDragOver={(e) => {
+                          if (!droppable) return;
+                          if (!e.dataTransfer.types.includes(DRAG_MIME)) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "move";
+                          (e.currentTarget as HTMLTableCellElement).style.background = "var(--color-info-surface)";
+                        }}
+                        onDragLeave={(e) => {
+                          (e.currentTarget as HTMLTableCellElement).style.background = "";
+                        }}
+                        onDrop={(e) => {
+                          (e.currentTarget as HTMLTableCellElement).style.background = "";
+                          if (!droppable) return;
+                          const regId = e.dataTransfer.getData(DRAG_MIME);
+                          if (!regId) return;
+                          e.preventDefault();
+                          moveTo(regId, c.rosterId, row.position.id);
+                        }}
+                      >
                         {c.people.length === 0 ? (
                           <span className="text-text-muted text-xs">{c.offered === false ? "not offered" : "—"}</span>
                         ) : (
-                          <ul className="space-y-0.5">{c.people.map((p) => <li key={p.entryId}><Name p={p} /></li>)}</ul>
+                          <ul className="space-y-0.5">
+                            {c.people.map((p) => (
+                              <li
+                                key={p.entryId}
+                                draggable
+                                onDragStart={(e) => {
+                                  setDraggingRegId(p.registrationId);
+                                  e.dataTransfer.setData(DRAG_MIME, p.registrationId);
+                                  e.dataTransfer.effectAllowed = "move";
+                                }}
+                                onDragEnd={() => setDraggingRegId(null)}
+                                className={`flex items-center gap-1 cursor-grab active:cursor-grabbing ${
+                                  draggingRegId === p.registrationId ? "opacity-50" : ""
+                                }`}
+                                title="Drag to move this athlete to a different spot"
+                              >
+                                <GripVertical size={12} className="text-text-muted shrink-0" aria-hidden />
+                                <Name p={p} />
+                              </li>
+                            ))}
+                          </ul>
                         )}
                         {full && <span className="block text-[10px] text-text-muted mt-0.5">full</span>}
                       </td>
                     );
                   })}
+                  {/* 2026-12-15 — Unplaced column: the full list renders only
+                      in the FIRST row's cell with rowSpan covering everything,
+                      so it sits as one tall sidebar beside the grid. */}
+                  {rowIdx === 0 && (
+                    <td
+                      rowSpan={g.rows.length}
+                      className="align-top px-3 py-2 border-b border-l border-app-border bg-surface"
+                      style={{ minWidth: 220 }}
+                      onDragOver={(e) => {
+                        if (!e.dataTransfer.types.includes(DRAG_MIME)) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        (e.currentTarget as HTMLTableCellElement).style.background = "var(--color-info-surface)";
+                      }}
+                      onDragLeave={(e) => {
+                        (e.currentTarget as HTMLTableCellElement).style.background = "";
+                      }}
+                      onDrop={(e) => {
+                        (e.currentTarget as HTMLTableCellElement).style.background = "";
+                        const regId = e.dataTransfer.getData(DRAG_MIME);
+                        if (!regId) return;
+                        e.preventDefault();
+                        moveTo(regId, null, null);
+                      }}
+                    >
+                      {g.unplaced.length === 0 ? (
+                        <div className="text-xs text-text-muted">Nobody waiting to be placed.</div>
+                      ) : (
+                        <ul className="space-y-1">
+                          {g.unplaced.map((p) => (
+                            <li
+                              key={p.entryId}
+                              draggable
+                              onDragStart={(e) => {
+                                setDraggingRegId(p.registrationId);
+                                e.dataTransfer.setData(DRAG_MIME, p.registrationId);
+                                e.dataTransfer.effectAllowed = "move";
+                              }}
+                              onDragEnd={() => setDraggingRegId(null)}
+                              className={`flex items-center gap-1.5 rounded-md border border-app-border bg-app-bg px-2 py-1 cursor-grab active:cursor-grabbing ${
+                                draggingRegId === p.registrationId ? "opacity-50" : ""
+                              }`}
+                              title="Drag into a weight"
+                            >
+                              <GripVertical size={12} className="text-text-muted shrink-0" aria-hidden />
+                              <Name p={p} />
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {dropBusy && <div className="mt-2 text-[12px] text-text-muted">Moving…</div>}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -132,13 +310,6 @@ export default function RosterGridPage() {
             ))}
           </div>
           <p className="text-[11px] text-text-muted mt-1.5">Approve them from Approvals once a spot opens, or propose another spot on the event.</p>
-        </div>
-      )}
-
-      {g.unplaced.length > 0 && (
-        <div className="mt-6">
-          <h2 className="text-sm font-semibold text-text-primary mb-2">Signed up without a spot</h2>
-          <p className="text-sm text-text-primary">{g.unplaced.map((p) => p.name).join(", ")}</p>
         </div>
       )}
     </div>

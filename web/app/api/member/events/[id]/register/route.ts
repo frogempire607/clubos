@@ -12,6 +12,7 @@ import { prisma } from "@/lib/prisma";
 import { stripe, calculatePlatformFee } from "@/lib/stripe";
 import { processingFeeLineItem, feePolicyFor } from "@/lib/fees";
 import { sendBookingConfirmationEmail } from "@/lib/email";
+import { resolveGuardianDispatch } from "@/lib/eventGuardianDispatch";
 import { findOrAutoLinkMember } from "@/lib/memberLink";
 import { getAppBaseUrl, baseUrlFromRequest } from "@/lib/baseUrl";
 import { registrationReturnUrl, registrationUrl } from "@/lib/registrationUrl";
@@ -50,6 +51,7 @@ import { confirmLabel, reviewTiming, type PaymentMethodKey, type PricingKind, ty
 async function emailBookingConfirmation(args: {
   eventId: string;
   memberId: string;
+  clubId: string;
   clubName: string;
   eventName: string;
   startsAt: Date;
@@ -58,40 +60,50 @@ async function emailBookingConfirmation(args: {
   /** The event's refund policy in plain lines, when money is owed. */
   refundPolicy?: string[] | null;
 }) {
-  const m = await prisma.member.findUnique({
-    where: { id: args.memberId },
-    select: {
-      firstName: true,
-      email: true,
-      isMinor: true,
-      guardianEmail: true,
-      guardian: { select: { email: true } },
-      club: { select: { timezone: true } },
-    },
-  });
-  if (!m) return;
-  const to = m.isMinor
-    ? (m.guardian?.email || m.guardianEmail || m.email)
-    : (m.email || m.guardianEmail);
-  if (!to) return;
-  const baseUrl = getAppBaseUrl();
+  // 2026-12-15 — the dispatch resolves every guardian address (deduped,
+  // case-insensitive) AND lists every sibling currently registered in the
+  // same event so one email can read "for Alex and Jordan" when both
+  // siblings are in. See lib/eventGuardianDispatch for the "why".
+  let dispatch;
   try {
-    await sendBookingConfirmationEmail({
-      to,
-      firstName: m.firstName,
-      clubName: args.clubName,
-      eventName: args.eventName,
-      startsAt: args.startsAt,
-      endsAt: args.endsAt,
-      coveredByMembership: args.coveredByMembership,
-      refundPolicy: args.refundPolicy,
-      // The event's details screen: the same one every event link opens.
-      portalUrl: `${baseUrl}${eventDetailsPath(args.eventId, args.memberId)}`,
-      // An event start is a real moment: print it in the club's timezone.
-      clock: { kind: "moment", timeZone: m.club?.timezone },
+    dispatch = await resolveGuardianDispatch({
+      clubId: args.clubId,
+      eventId: args.eventId,
+      memberId: args.memberId,
     });
   } catch (e) {
-    console.error("Booking email failed:", e);
+    console.error("Booking email dispatch resolution failed:", e);
+    return;
+  }
+  if (dispatch.length === 0) return;
+
+  // The club's timezone is read once; every send shares it.
+  const club = await prisma.club.findUnique({
+    where: { id: args.clubId },
+    select: { timezone: true },
+  });
+  const baseUrl = getAppBaseUrl();
+
+  for (const d of dispatch) {
+    try {
+      await sendBookingConfirmationEmail({
+        to: d.email,
+        firstName: d.athleteFirstName,
+        clubName: args.clubName,
+        eventName: args.eventName,
+        startsAt: args.startsAt,
+        endsAt: args.endsAt,
+        coveredByMembership: args.coveredByMembership,
+        refundPolicy: args.refundPolicy,
+        // The event's details screen: the same one every event link opens.
+        portalUrl: `${baseUrl}${eventDetailsPath(args.eventId, args.memberId)}`,
+        // An event start is a real moment: print it in the club's timezone.
+        clock: { kind: "moment", timeZone: club?.timezone },
+        allAthleteNames: d.allAthleteNames,
+      });
+    } catch (e) {
+      console.error(`Booking email to ${d.email} failed:`, e);
+    }
   }
 }
 
@@ -551,6 +563,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
           const club = await prisma.club.findUnique({ where: { id: session.user.clubId }, select: { name: true } });
           emailBookingConfirmation({
             eventId: event.id,
+            clubId: session.user.clubId,
             memberId: member.id,
             clubName: club?.name ?? "your club",
             eventName: event.name,
@@ -672,6 +685,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
         const club = await prisma.club.findUnique({ where: { id: session.user.clubId }, select: { name: true } });
         emailBookingConfirmation({
           eventId: event.id,
+          clubId: session.user.clubId,
           memberId: member.id,
           clubName: club?.name ?? "your club",
           eventName: event.name,
@@ -830,6 +844,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
         const clubName = (await prisma.club.findUnique({ where: { id: session.user.clubId }, select: { name: true } }))?.name;
         emailBookingConfirmation({
           eventId: event.id,
+          clubId: session.user.clubId,
           memberId: member.id,
           clubName: clubName ?? "your club",
           eventName: event.name,
@@ -1521,6 +1536,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
         if (bookingStatus === "CONFIRMED") {
           emailBookingConfirmation({
             eventId: event.id,
+            clubId: session.user.clubId,
             memberId: member.id,
             clubName: club.name,
             eventName: event.name,
@@ -1561,6 +1577,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       if (bookingStatus === "CONFIRMED") {
         emailBookingConfirmation({
           eventId: event.id,
+          clubId: session.user.clubId,
           memberId: member.id,
           clubName: club.name,
           eventName: event.name,

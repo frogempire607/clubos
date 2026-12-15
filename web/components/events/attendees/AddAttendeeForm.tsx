@@ -13,6 +13,14 @@
 //   everything else       → POST /api/events/[id]/charge     (registration + booking)
 // "Card — email a payment link" then hands the new registration to the
 // review-before-send step (bill-registrants), like every other unpaid row.
+//
+// 2026-12-15 — a staff-add deliberately SKIPS the roster spot picker and
+// the per-athlete questions (both of which the member-side register route
+// enforces). The athlete lands in the roster's "Unplaced" column and the
+// coach drags them into a weight afterwards — see
+// app/dashboard/events/[id]/roster/page.tsx. That is the "Skip for now"
+// path in practice: the form adds the person now, the roster screen is
+// where their spot gets chosen.
 
 import { useEffect, useMemo, useState } from "react";
 import {

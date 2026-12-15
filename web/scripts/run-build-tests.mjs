@@ -157,6 +157,9 @@ export const GATED = [
   // round-trip, derived filter, chip counts. The pure-fn tests above pin the
   // rules themselves.
   ["scripts/members-part-a-tests.ts"],
+  // 2026-12-15 — event confirmation dispatch dedupe + sibling combine
+  // (Part C of the Dec 15 batch). See lib/eventGuardianDispatch.
+  ["scripts/event-guardian-dispatch-tests.ts"],
   ["scripts/member-ui-tests.ts", RENDER],
   ["scripts/member-duplicates-tests.ts"],
   ["scripts/member-deletion-tests.ts"],
