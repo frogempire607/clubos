@@ -1143,7 +1143,7 @@ export default function MembersRoster({
                     }`}
                   >
                     {p.label}
-                    {counts && <span className="ml-1 tabular-nums opacity-70">{counts[p.countKey].toLocaleString()}</span>}
+                    {counts && <ChipCount n={counts[p.countKey]} />}
                   </button>
                 );
               })}
@@ -1557,6 +1557,29 @@ const QUEUE_LABELS: Record<string, string> = {
 };
 
 /**
+ * 2026-12-16 — the count badge next to a chip or tab label.
+ *
+ * Before this the count ran straight into the word ("Active61"); the fix is
+ * a dedicated pill with its own padding and background. One component so
+ * every tab and chip looks the same (person-type tabs, status chips, the
+ * two Active-narrow flags).
+ *
+ * Styling: a soft neutral fill that works on both the active background
+ * (bg-surface) and the muted background (bg-app-bg). 12px floor on the
+ * font size — the ui-polish guard enforces it.
+ */
+function ChipCount({ n }: { n: number }) {
+  return (
+    <span
+      className="ml-2 inline-flex items-center rounded-full px-1.5 py-[1px] text-[12px] font-medium tabular-nums"
+      style={{ background: "rgba(17,17,17,0.08)", color: "inherit" }}
+    >
+      {n.toLocaleString()}
+    </span>
+  );
+}
+
+/**
  * 2026-12-15 — the phone shown on the roster.
  *
  * For minors (and adults with no own phone) we show the guardian's line,
@@ -1700,7 +1723,7 @@ function StatusChipRow({
             }`}
           >
             {c.label}
-            {n !== null && <span className="ml-1 tabular-nums opacity-70">{n.toLocaleString()}</span>}
+            {n !== null && <ChipCount n={n} />}
           </button>
         );
       })}
@@ -1723,7 +1746,7 @@ function StatusChipRow({
               : undefined
           }
         >
-          Past due <span className="tabular-nums opacity-70">{counts.activePastDue.toLocaleString()}</span>
+          Past due <ChipCount n={counts.activePastDue} />
         </button>
       )}
       {counts && counts.activeComp > 0 && (
@@ -1739,7 +1762,7 @@ function StatusChipRow({
               : undefined
           }
         >
-          Comp ($0) <span className="tabular-nums opacity-70">{counts.activeComp.toLocaleString()}</span>
+          Comp ($0) <ChipCount n={counts.activeComp} />
         </button>
       )}
     </div>
