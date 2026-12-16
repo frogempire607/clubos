@@ -160,6 +160,9 @@ export const GATED = [
   // 2026-12-15 — event confirmation dispatch dedupe + sibling combine
   // (Part C of the Dec 15 batch). See lib/eventGuardianDispatch.
   ["scripts/event-guardian-dispatch-tests.ts"],
+  // 2026-12-16 — the computed status reaches audiences, reports and the
+  // dashboard summary. These tests pin that every caller tallies the same.
+  ["scripts/status-swap-tests.ts"],
   ["scripts/member-ui-tests.ts", RENDER],
   ["scripts/member-duplicates-tests.ts"],
   ["scripts/member-deletion-tests.ts"],

@@ -10,6 +10,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { evaluateAudience, parseAudienceFilter } from "@/lib/audienceFilters";
+import { computeStatusForMembers } from "@/lib/computedStatusCounts";
 import { resolveRecipients, type HouseholdMode } from "@/lib/emailRecipients";
 import { computeCoachAudienceMemberIds } from "@/lib/coachAudience";
 import { loadEventAttendees } from "@/lib/eventAttendeesServer";
@@ -147,15 +148,33 @@ async function expandPick(clubId: string, pick: RecipientPick, mode: HouseholdMo
           mode, onePerAddress: true, label, coachesThisEvent: false,
         };
       }
-      const rows = await prisma.member.findMany({
+      // 2026-12-16 — "Active members" now means the roster's Active chip
+      // (computed status). A cheap SQL narrower (active/past_due sub OR
+      // PAUSED label) brings in the candidate set, then a post-filter by
+      // computed status finishes. The old `status: "ACTIVE"` label-match
+      // disagreed with the Members list on ~15% of Frog Empire rows.
+      const candidates = await prisma.member.findMany({
         where: {
-          clubId, deletedAt: null, isHistoricalOnly: false, status: "ACTIVE",
+          clubId,
+          deletedAt: null,
+          isHistoricalOnly: false,
           ...(pick.group === "parents" ? { isMinor: true } : {}),
+          OR: [
+            { subscriptions: { some: { status: { in: ["active", "past_due"] } } } },
+            { status: "PAUSED" },
+          ],
         },
         select: { id: true },
       });
+      const statusByMember = await computeStatusForMembers(
+        clubId,
+        candidates.map((c) => c.id),
+      );
+      const activeIds = candidates
+        .filter((c) => statusByMember.get(c.id)?.status === "ACTIVE")
+        .map((c) => c.id);
       return {
-        memberIds: rows.map((r) => r.id),
+        memberIds: activeIds,
         extras: [],
         // Every guardian of every active minor, then one email per address.
         mode: pick.group === "parents" ? "ALL_GUARDIANS" : mode,

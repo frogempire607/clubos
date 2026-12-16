@@ -7,6 +7,7 @@ import { getTierFeatures, getTierName, tierBlockedBody, upgradeRequired } from "
 import { requirePermission } from "@/lib/apiGuard";
 import { computePayrollTotalForRange } from "@/lib/payroll";
 import { EXCLUDE_VOID } from "@/lib/paymentSources";
+import { computeClubStatusCounts } from "@/lib/computedStatusCounts";
 
 type Range = "month" | "last_month" | "last_30" | "last_90" | "ytd" | "year" | "all";
 
@@ -206,14 +207,35 @@ export async function GET(req: Request) {
     revenueByType[key] = (revenueByType[key] || 0) + Number(t.amount);
   }
 
-  const memberStatusCounts: Record<string, number> = { ACTIVE: 0, PROSPECT: 0, INACTIVE: 0, PAUSED: 0 };
+  // 2026-12-16 — the roster-side computed status is the one source of
+  // truth. "Members by status" here now shows Active / Trial / Prospect /
+  // Lead / Former / Paused + the two Active-narrow flags, matching the
+  // chips in /dashboard/members. The old Record<string, number> key names
+  // (Member.status enum) are retained as mirrors for any back-compat
+  // caller, but populated from the computed source — ACTIVE still counts
+  // active members, INACTIVE now reflects FORMER (ended a membership),
+  // which is the name owners actually use.
+  const computed = await computeClubStatusCounts(clubId, { now: range.end });
   let minorCount = 0;
   let deletedCount = 0;
   for (const m of allMembers) {
-    memberStatusCounts[m.status] = (memberStatusCounts[m.status] || 0) + 1;
     if (m.isMinor) minorCount++;
     if (m.deletedAt) deletedCount++;
   }
+  const memberStatusCounts: Record<string, number> = {
+    ACTIVE: computed.active,
+    TRIAL: computed.trial,
+    PROSPECT: computed.prospect,
+    LEAD: computed.lead,
+    FORMER: computed.former,
+    PAUSED: computed.paused,
+    // Back-compat alias — old consumers that read INACTIVE see FORMER.
+    INACTIVE: computed.former,
+    // The two flags that narrow ACTIVE; kept as separate keys so a UI can
+    // render them beside the Active pill.
+    PAST_DUE: computed.activePastDue,
+    COMP: computed.activeComp,
+  };
 
   // Historical subscription counts — canceled + expired are only surfaced
   // when includeHistorical=1 so the default report stays terse.

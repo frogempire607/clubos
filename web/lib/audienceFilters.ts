@@ -33,6 +33,44 @@
 
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { computeStatusForMembers } from "@/lib/computedStatusCounts";
+import type { ComputedStatus } from "@/lib/computedMemberStatus";
+
+/**
+ * 2026-12-16 — the `membershipStatus` rule now means the owner-approved
+ * computed status (ACTIVE | TRIAL | PROSPECT | LEAD | FORMER | PAUSED),
+ * not the stored Member.status enum. This is the SAME rule the Members
+ * roster chip uses, so an audience named "Prospects" reaches exactly the
+ * set the roster's Prospect chip shows.
+ *
+ * Only PAUSED and ACTIVE are cheap Prisma predicates (PAUSED is stored,
+ * ACTIVE is an active-or-past_due subscription that passes the money-proof
+ * rule). The remaining four need attendance, trial dates and subscription
+ * history together — those are resolved by a post-filter over the matched
+ * candidate ids. See evaluateAudience below.
+ */
+const COMPUTED_STATUS_VALUES = ["ACTIVE", "TRIAL", "PROSPECT", "LEAD", "FORMER", "PAUSED"] as const;
+
+function isComputedStatus(v: unknown): v is ComputedStatus {
+  return typeof v === "string" && (COMPUTED_STATUS_VALUES as readonly string[]).includes(v);
+}
+
+/** Extract the picked statuses from a membershipStatus rule's value. */
+function pickedStatuses(rule: AudienceRule): ComputedStatus[] {
+  const raw = Array.isArray(rule.value)
+    ? rule.value
+    : rule.value != null
+      ? [rule.value]
+      : [];
+  const picked = new Set<ComputedStatus>();
+  for (const v of raw) if (isComputedStatus(v)) picked.add(v);
+  const all: ComputedStatus[] = Array.from(picked);
+  if (rule.op === "nin" || rule.op === "ne") {
+    // "not in" — invert against the full set so an eval sees the complement.
+    return (COMPUTED_STATUS_VALUES as readonly ComputedStatus[]).filter((s) => !picked.has(s));
+  }
+  return all;
+}
 
 export type Match = "ALL" | "ANY";
 export type Op = "eq" | "ne" | "in" | "nin" | "gte" | "lte" | "between" | "true" | "false";
@@ -55,7 +93,13 @@ export interface AudienceFilter {
 // field string) is the fail-closed guard — an unknown field name never
 // silently returns everyone.
 export const AUDIENCE_FIELDS = [
-  "membershipStatus",       // ACTIVE | INACTIVE | PROSPECT | PAUSED
+  // 2026-12-16 — values are the computed-status buckets the Members chip
+  // uses: ACTIVE | TRIAL | PROSPECT | LEAD | FORMER | PAUSED. The old
+  // INACTIVE enum value from Member.status is deprecated; a saved audience
+  // that still carries it parses through (fail-closed) and simply matches
+  // nothing — the owner then picks FORMER / LEAD, which is where those
+  // people actually live now.
+  "membershipStatus",       // ACTIVE | TRIAL | PROSPECT | LEAD | FORMER | PAUSED
   "membershipId",           // Membership.id (or "any" via op:true)
   "programClassId",         // RecurringClass.id — enrolled via attendance
   "lastAttendedDaysAgo",    // number (gte/lte)
@@ -111,8 +155,15 @@ export function parseAudienceFilter(raw: unknown): AudienceFilter {
 export async function evaluateAudience(clubId: string, filter: AudienceFilter): Promise<string[]> {
   const now = new Date();
 
+  // 2026-12-16 — the membershipStatus rule is the computed-status chip
+  // (same rule as the Members roster). ruleToWhere narrows what it can;
+  // this list is what the post-filter needs to finish. Separate them out
+  // here so a filter with only one membershipStatus rule still produces
+  // a proper candidate set in `prisma.member.findMany`.
+  const statusRules: AudienceRule[] = [];
   const ruleWheres: Prisma.MemberWhereInput[] = [];
   for (const rule of filter.rules) {
+    if (rule.field === "membershipStatus") statusRules.push(rule);
     const w = await ruleToWhere(clubId, rule, now);
     if (w) ruleWheres.push(w);
   }
@@ -151,7 +202,31 @@ export async function evaluateAudience(clubId: string, filter: AudienceFilter): 
   const matchedRows = filter.rules.length === 0
     ? []
     : await prisma.member.findMany({ where, select: { id: true } });
-  const matchedIds = new Set(matchedRows.map((m) => m.id));
+  let matchedIds = new Set(matchedRows.map((m) => m.id));
+
+  // 2026-12-16 — post-filter by computed status. A single membershipStatus
+  // rule reduces the matched set to members whose chip-equivalent status is
+  // in the picked list. Multiple status rules repeat the filter; each rule
+  // intersects the surviving set on ALL (the owner picked two status
+  // intersections) or union on ANY (either status matches).
+  if (statusRules.length > 0 && matchedIds.size > 0) {
+    const statusByMember = await computeStatusForMembers(clubId, Array.from(matchedIds), now);
+    const keepers = new Set<string>();
+    for (const id of matchedIds) {
+      const cs = statusByMember.get(id);
+      const current = cs ? cs.status : null;
+      const perRule = statusRules.map((r) => {
+        const picked = pickedStatuses(r);
+        return current !== null && picked.includes(current);
+      });
+      // Match the filter-wide ALL/ANY intent on each status rule's own
+      // yes/no vote (every other rule has already been applied at the
+      // SQL level; status is what's left to decide).
+      const kept = filter.match === "ALL" ? perRule.every(Boolean) : perRule.some(Boolean);
+      if (kept) keepers.add(id);
+    }
+    matchedIds = keepers;
+  }
 
   // Union the alwaysInclude set (owner-picked "always ship to these
   // members" — plan §3D "custom selections"). Validate they belong to
@@ -193,8 +268,35 @@ export async function estimateAudienceCount(clubId: string, filter: AudienceFilt
 
 export async function ruleToWhere(clubId: string, rule: AudienceRule, now: Date): Promise<Prisma.MemberWhereInput | null> {
   switch (rule.field as AudienceField) {
-    case "membershipStatus":
-      return { status: normalizeEnumIn(rule) };
+    case "membershipStatus": {
+      // 2026-12-16 — the computed-status rule has no single Prisma predicate
+      // (Trial / Prospect / Lead / Former need attendance + trial dates +
+      // sub history together). We narrow with a cheap "touches these states"
+      // predicate here and let evaluateAudience finish with a post-filter.
+      //
+      // ACTIVE + PAUSED are the only exact SQL matches:
+      //   ACTIVE: has an active OR past_due subscription (may still fail the
+      //     money-proof rule at post-filter — that discards Stripe trials).
+      //   PAUSED: Member.status is stored.
+      // For the rest, we return `{}` (match everyone) and let the post-filter
+      // compute the real status. That is fine at every realistic club size;
+      // the SQL narrower is an optimization for ACTIVE/PAUSED, not a gate.
+      const statuses = pickedStatuses(rule);
+      if (statuses.length === 0) return null;
+      const or: Prisma.MemberWhereInput[] = [];
+      if (statuses.includes("ACTIVE")) {
+        or.push({ subscriptions: { some: { status: { in: ["active", "past_due"] } } } });
+      }
+      if (statuses.includes("PAUSED")) {
+        or.push({ status: "PAUSED" });
+      }
+      // For TRIAL/PROSPECT/LEAD/FORMER we don't have a cheap narrower, so if
+      // ANY of them are in the picked set we have to admit every candidate
+      // and let the post-filter do the work.
+      const needsFullScan = statuses.some((s) => s === "TRIAL" || s === "PROSPECT" || s === "LEAD" || s === "FORMER");
+      if (needsFullScan) return {};
+      return or.length === 1 ? or[0] : { OR: or };
+    }
     case "membershipId":
       if (rule.op === "true") return { membershipId: { not: null } };
       if (rule.op === "false") return { membershipId: null };

@@ -57,8 +57,14 @@ const FIELD_DEFS: Array<{
     ops: [{ op: "eq", label: "is", kind: "text" }] },
 ];
 
+// 2026-12-16 — member-status audience values are the computed-status chip
+// set from the Members roster. An audience named "Prospects" now reaches
+// exactly the set the Prospect chip shows. The old INACTIVE value is NOT
+// here — a saved audience that still carries it parses through and simply
+// matches nobody; owners should re-pick FORMER (ended a membership) or
+// LEAD (never attended, never joined), which is where those people live.
 const ENUM_CHOICES: Record<string, string[]> = {
-  membershipStatus: ["ACTIVE", "PROSPECT", "INACTIVE", "PAUSED"],
+  membershipStatus: ["ACTIVE", "TRIAL", "PROSPECT", "LEAD", "FORMER", "PAUSED"],
   migrationStatus: ["IMPORTED", "INVITED", "ACTIVATED", "COMPLETED", "FAILED", "NEEDS_REVIEW"],
   accountRole: ["ATHLETE", "ADULT", "PARENT"],
 };
