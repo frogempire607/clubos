@@ -61,3 +61,8 @@ ios/App/Pods/
 # absence of the file means the generator MUST have run to populate it,
 # and the generator reads CAPACITOR_SERVER_URL/NEXT_PUBLIC_APP_URL at that time.
 public/native-shell/server-config.js
+
+# Slice-0 throwaway mockups for the members redesign (2026-12-16). The
+# redesign plan explicitly keeps these out of the repo — open directly
+# in a browser from web/dev-only/.
+/dev-only/
