@@ -35,10 +35,20 @@ import {
   type TakingOption,
 } from "@/lib/eventAttendeeActions";
 import { EVENT_PAYMENT_METHOD_LABELS } from "@/lib/eventPayments";
+import { eventFormFields, type EventFormField } from "@/lib/eventForm";
+import SpotPicker, { type SignupRoster, type SpotValue } from "@/components/events/SpotPicker";
 import { money } from "./types";
 
 type MemberLite = { id: string; firstName: string; lastName: string; email?: string | null };
-type EventDetail = AddEventShape & { name: string; sessions?: { id: string; name?: string | null; price?: unknown; startsAt?: string | null }[] };
+type EventDetail = AddEventShape & {
+  name: string;
+  sessions?: { id: string; name?: string | null; price?: unknown; startsAt?: string | null }[];
+  registrationForm?: unknown;
+  requiresCoachApproval?: boolean;
+  // 2026-12-16 — added to the staff GET for AddAttendeeForm. See
+  // app/api/events/[id]/route.ts.
+  roster?: SignupRoster | null;
+};
 
 const field = "w-full min-h-11 px-3 py-2 border border-app-border rounded-[10px] text-[14px] bg-surface text-text-primary";
 const lbl = "block text-[12px] font-semibold text-text-primary mb-1";
@@ -68,6 +78,13 @@ export default function AddAttendeeForm({
   const [reference, setReference] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // 2026-12-16 — spot pick + per-event form answers + Skip for now flag.
+  // "Skip for now" is a separate submit path, not just an empty form —
+  // the server honors `skipRoster: true` even if the picker is partially
+  // filled, so a coach who changed their mind after clicking in is one
+  // button away from completing the add anyway.
+  const [spot, setSpot] = useState<SpotValue>(null);
+  const [answers, setAnswers] = useState<Record<string, string | boolean>>({});
   const now = useMemo(() => new Date(), []);
 
   useEffect(() => {
@@ -106,7 +123,7 @@ export default function AddAttendeeForm({
   const quoted =
     taking === "SESSIONS" ? sessionsTotal(event ?? {}, sessionIds, now) : options.find((o) => o.key === taking)?.amount ?? null;
 
-  async function submit() {
+  async function submit(opts: { skipRoster?: boolean } = {}) {
     if (!event) return;
     setErr("");
     let memberId = picked?.id ?? "";
@@ -127,20 +144,39 @@ export default function AddAttendeeForm({
       }
       const built = buildAddRequest(event, { memberId, taking, sessionIds, method, reference });
       if (!built.ok) { setErr(built.error); return; }
+      // 2026-12-16 — merge the staff-add extensions (spot pick + answers)
+      // into whichever body buildAddRequest produced. Skip-for-now flips
+      // skipRoster true; the server applicator short-circuits.
+      const extensionBody: Record<string, unknown> = {};
+      if (opts.skipRoster) {
+        extensionBody.skipRoster = true;
+      } else {
+        if (spot && spot.rosterId && spot.positionId) {
+          extensionBody.entries = [{ rosterId: spot.rosterId, positionId: spot.positionId }];
+        }
+        if (Object.keys(answers).length > 0) {
+          extensionBody.formResponses = answers;
+        }
+      }
       const res = await fetch(`/api/events/${eventId}/${built.req.route}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(built.req.body),
+        body: JSON.stringify({ ...built.req.body, ...extensionBody }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setErr(typeof d.error === "string" ? d.error : "Couldn't add them."); return; }
       const who = picked ? `${picked.firstName} ${picked.lastName}` : nameParts.join(" ");
       const wait = d.status === "WAITLISTED" ? " (on the waitlist — the event is full)" : "";
-      if (d.coveredByMembership) onAdded({ text: `${who} added${wait} — covered by their membership.` });
-      else if (d.variableCost) onAdded({ text: `${who} added${wait}. They'll be invoiced with everyone once the total is set.` });
-      else if (d.recordedManually) onAdded({ text: `${who} added${wait} and ${money(Number(d.amount ?? 0))} recorded — receipt sent.` });
-      else if (d.billedLater && d.registrationId) onAdded({ text: `${who} added${wait}, owing ${money(Number(d.amount ?? 0))}.`, invoiceRegistrationId: d.registrationId });
-      else onAdded({ text: `${who} added${wait}.` });
+      // Extension errors are surfaced but the add isn't rolled back —
+      // the athlete is already registered; they just land in Unplaced.
+      const extHint = typeof d.extensionError === "string"
+        ? ` — spot or questions couldn't be saved: ${d.extensionError}. Place them from the roster screen.`
+        : "";
+      if (d.coveredByMembership) onAdded({ text: `${who} added${wait} — covered by their membership.${extHint}` });
+      else if (d.variableCost) onAdded({ text: `${who} added${wait}. They'll be invoiced with everyone once the total is set.${extHint}` });
+      else if (d.recordedManually) onAdded({ text: `${who} added${wait} and ${money(Number(d.amount ?? 0))} recorded — receipt sent.${extHint}` });
+      else if (d.billedLater && d.registrationId) onAdded({ text: `${who} added${wait}, owing ${money(Number(d.amount ?? 0))}.${extHint}`, invoiceRegistrationId: d.registrationId });
+      else onAdded({ text: `${who} added${wait}.${extHint}` });
     } finally {
       setBusy(false);
     }
@@ -214,7 +250,7 @@ export default function AddAttendeeForm({
 
             <button
               type="button"
-              onClick={submit}
+              onClick={() => submit()}
               disabled={busy || (plan.kind === "PAID" && !method)}
               className="min-h-11 px-4 rounded-[10px] bg-brand text-white text-[14px] font-semibold hover:bg-brand-hover disabled:opacity-50 whitespace-nowrap"
             >
@@ -261,6 +297,61 @@ export default function AddAttendeeForm({
             </div>
           )}
 
+          {/* 2026-12-16 — Spot picker + event questions (mirror of the member-
+              register path). Only rendered when the event actually has them.
+              If staff doesn't pick a spot, the athlete lands in the roster's
+              Unplaced column and the coach drags them in from there. */}
+          {(() => {
+            const formFields = eventFormFields(event.registrationForm);
+            const topFields = formFields.filter((f) => !f.perEntry);
+            const hasRoster = !!event.roster && event.roster.rosters.length > 0 && event.roster.positions.length > 0;
+            if (!hasRoster && topFields.length === 0) return null;
+            return (
+              <div className="mt-4 rounded-[10px] border border-app-border bg-surface p-3">
+                <div className="text-[13px] font-semibold text-text-primary mb-2">
+                  Spot &amp; questions
+                </div>
+                {hasRoster && (
+                  <div className="mb-3">
+                    <SpotPicker
+                      roster={event.roster!}
+                      value={spot}
+                      onChange={setSpot}
+                      approvalGated={!!event.requiresCoachApproval}
+                    />
+                  </div>
+                )}
+                {topFields.length > 0 && (
+                  <div className="space-y-3">
+                    {topFields.map((f: EventFormField) => (
+                      <FormFieldInput
+                        key={f.id}
+                        field={f}
+                        value={answers[f.id]}
+                        onChange={(v) => setAnswers((prev) => ({ ...prev, [f.id]: v }))}
+                      />
+                    ))}
+                  </div>
+                )}
+                <p className="mt-3 text-[12px] text-text-muted">
+                  The spot and questions are optional for a staff-add. Click
+                  &quot;Skip for now&quot; to leave them for later — the athlete
+                  shows up on the roster&apos;s Unplaced column.
+                </p>
+                <div className="mt-3 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => submit({ skipRoster: true })}
+                    disabled={busy || (plan.kind === "PAID" && !method)}
+                    className="min-h-11 px-3 text-[13px] rounded-[10px] border border-app-border bg-surface text-text-primary hover:bg-app-bg disabled:opacity-50"
+                  >
+                    {busy ? "Adding…" : "Skip for now"}
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+
           <p className="mt-3 text-[12px] text-text-muted">
             {plan.note}
             {plan.kind === "PAID" && plan.unavailable.map((u) => ` ${EVENT_PAYMENT_METHOD_LABELS[u.method]}: ${u.reason}`).join("")}
@@ -275,4 +366,91 @@ export default function AddAttendeeForm({
       {err && <p className="mt-3 text-[12.5px] rounded-[10px] px-3 py-2 bg-danger-surface text-danger-text border border-danger-border">{err}</p>}
     </div>
   );
+}
+
+/**
+ * 2026-12-16 — the tiny input renderer for one event-form field. Mirrors
+ * the member register's form shape (text / textarea / select / checkbox /
+ * email / phone). Deliberately lightweight — one form per staff-add, and
+ * the coach can Skip for now.
+ */
+function FormFieldInput({
+  field,
+  value,
+  onChange,
+}: {
+  field: EventFormField;
+  value: string | boolean | undefined;
+  onChange: (v: string | boolean) => void;
+}) {
+  const label = (
+    <label className={lbl} htmlFor={`addq-${field.id}`}>
+      {field.label}
+      {field.required && <span className="text-danger-text"> *</span>}
+    </label>
+  );
+  if (field.type === "textarea") {
+    return (
+      <div>
+        {label}
+        <textarea
+          id={`addq-${field.id}`}
+          value={typeof value === "string" ? value : ""}
+          onChange={(e) => onChange(e.target.value)}
+          className={`${field_cls()} min-h-[80px]`}
+        />
+      </div>
+    );
+  }
+  if (field.type === "select") {
+    return (
+      <div>
+        {label}
+        <select
+          id={`addq-${field.id}`}
+          value={typeof value === "string" ? value : ""}
+          onChange={(e) => onChange(e.target.value)}
+          className={field_cls()}
+        >
+          <option value="">—</option>
+          {field.options.map((o) => (
+            <option key={o} value={o}>{o}</option>
+          ))}
+        </select>
+      </div>
+    );
+  }
+  if (field.type === "checkbox") {
+    return (
+      <label className="flex items-center gap-2 text-[13px] text-text-primary">
+        <input
+          id={`addq-${field.id}`}
+          type="checkbox"
+          checked={value === true}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+        <span>
+          {field.label}
+          {field.required && <span className="text-danger-text"> *</span>}
+        </span>
+      </label>
+    );
+  }
+  const type =
+    field.type === "email" ? "email" : field.type === "phone" ? "tel" : "text";
+  return (
+    <div>
+      {label}
+      <input
+        id={`addq-${field.id}`}
+        type={type}
+        value={typeof value === "string" ? value : ""}
+        onChange={(e) => onChange(e.target.value)}
+        className={field_cls()}
+      />
+    </div>
+  );
+}
+function field_cls() {
+  return "w-full min-h-11 px-3 py-2 border border-app-border rounded-[10px] text-[14px] bg-surface text-text-primary";
 }

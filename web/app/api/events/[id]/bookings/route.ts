@@ -4,10 +4,16 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/apiGuard";
+import { applyStaffAddExtensions, staffAddExtensionsSchema } from "@/lib/eventStaffAddEntries";
 
-const bookSchema = z.object({
-  memberId: z.string(),
-});
+// 2026-12-16 — staff-add from AddAttendeeForm can pass an optional spot pick
+// and the event's registration-form answers. `skipRoster: true` is the
+// "Skip for now" button (athlete lands in the roster's Unplaced column).
+const bookSchema = z
+  .object({
+    memberId: z.string(),
+  })
+  .merge(staffAddExtensionsSchema);
 
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
   const params = await context.params;
@@ -21,7 +27,8 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
 
   try {
     const body = await req.json();
-    const { memberId } = bookSchema.parse(body);
+    const parsed = bookSchema.parse(body);
+    const { memberId } = parsed;
 
     // Verify event belongs to this club
     const event = await prisma.event.findFirst({
@@ -51,6 +58,68 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
     const booking = await prisma.booking.create({
       data: { eventId: params.id, memberId, status },
     });
+
+    // 2026-12-16 — if the staff add included a spot pick or event-form
+    // answers, we need an EventRegistration to attach them to. The free
+    // path (this route) doesn't normally make one; create a $0 REGISTERED
+    // row behind the booking so the roster + answers have somewhere to
+    // live. "Skip for now" leaves `entries`/`formResponses` empty and
+    // this block does nothing.
+    const hasExtensions =
+      !parsed.skipRoster &&
+      ((parsed.entries && parsed.entries.length > 0) ||
+        (parsed.formResponses && Object.keys(parsed.formResponses).length > 0));
+    let extRegistrationId: string | null = null;
+    if (hasExtensions) {
+      const existing = await prisma.eventRegistration.findFirst({
+        where: { eventId: params.id, memberId, status: { not: "CANCELED" } },
+        select: { id: true },
+      });
+      if (existing) {
+        extRegistrationId = existing.id;
+      } else {
+        const m = await prisma.member.findFirst({
+          where: { id: memberId, clubId: session.user.clubId, deletedAt: null },
+          select: { firstName: true, lastName: true, email: true, guardianEmail: true },
+        });
+        if (m) {
+          const created = await prisma.eventRegistration.create({
+            data: {
+              eventId: params.id,
+              clubId: session.user.clubId,
+              memberId,
+              name: `${m.firstName} ${m.lastName}`.trim(),
+              email: m.email ?? m.guardianEmail ?? "",
+              status: "REGISTERED",
+              amountDue: 0,
+            },
+            select: { id: true },
+          });
+          extRegistrationId = created.id;
+        }
+      }
+      if (extRegistrationId) {
+        const result = await applyStaffAddExtensions({
+          clubId: session.user.clubId,
+          eventId: params.id,
+          registrationId: extRegistrationId,
+          extensions: parsed,
+        });
+        if (!result.ok) {
+          // The booking is already created and the athlete has a spot — the
+          // extension failure gets surfaced to the UI but the add isn't
+          // rolled back. The coach then fixes the spot in the roster screen.
+          return NextResponse.json(
+            {
+              ...booking,
+              extensionError: result.message,
+              extensionCode: result.code,
+            },
+            { status: result.status },
+          );
+        }
+      }
+    }
 
     return NextResponse.json(booking, { status: 201 });
   } catch (err) {

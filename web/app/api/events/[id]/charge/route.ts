@@ -16,6 +16,7 @@ import { settleEventRegistrationOffline } from "@/lib/eventOfflinePayments";
 import { eventAllowedPaymentMethods } from "@/lib/eventPayments";
 import { quoteSessions } from "@/lib/eventPricingModel";
 import { staffMethodAllowed } from "@/lib/eventAttendeeActions";
+import { applyStaffAddExtensions, staffAddExtensionsSchema } from "@/lib/eventStaffAddEntries";
 
 const schema = z.object({
   memberId: z.string(),
@@ -23,6 +24,12 @@ const schema = z.object({
   // Optional staff-selected discount code (itemType EVENT). Validated
   // server-side against the server-derived price; invalid = 400 BLOCK.
   discountCode: z.string().optional().nullable(),
+  // 2026-12-16 — staff-add spot pick + event-form answers, same shape as
+  // the member register route. "Skip for now" flips `skipRoster: true`
+  // and the extensions applicator short-circuits.
+  entries: staffAddExtensionsSchema.shape.entries,
+  formResponses: staffAddExtensionsSchema.shape.formResponses,
+  skipRoster: staffAddExtensionsSchema.shape.skipRoster,
   // STRIPE  -> existing online checkout link (default)
   // CASH    -> owner took cash at the door
   // TERMINAL-> owner ran the card on an in-person card reader / terminal
@@ -59,7 +66,10 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
 
   try {
     const body = await req.json();
-    const { memberId, pricingType = "MEMBER", paymentMethod = "STRIPE", discountCode, reference, sessionIds } = schema.parse(body);
+    const parsed = schema.parse(body);
+    const { memberId, pricingType = "MEMBER", paymentMethod = "STRIPE", discountCode, reference, sessionIds } = parsed;
+    // Extensions-only payload for the applicator helper.
+    const extensions = { entries: parsed.entries, formResponses: parsed.formResponses, skipRoster: parsed.skipRoster };
 
     const club = await prisma.club.findUnique({
       where: { id: session.user.clubId },
@@ -415,6 +425,17 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
         }
       }
 
+      // 2026-12-16 — attach staff-add spot pick + event-form answers.
+      // Skip for now = empty entries/formResponses, the applicator short-
+      // circuits. Any failure is reported alongside the successful add so
+      // the coach can go fix the spot in the roster screen; the booking
+      // and the money record stay intact.
+      const ext = await applyStaffAddExtensions({
+        clubId: club.id,
+        eventId: event.id,
+        registrationId: reg.id,
+        extensions,
+      });
       return NextResponse.json({
         recordedManually: true,
         paymentMethod,
@@ -422,6 +443,7 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
         amount,
         registrationId: reg.id,
         transactionId: settled.transactionId,
+        ...(ext.ok ? {} : { extensionError: ext.message, extensionCode: ext.code }),
       });
     }
 
@@ -485,12 +507,19 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
         update: {},
       });
       if (discount) await recordDiscountUse(discount.id);
+      const ext = await applyStaffAddExtensions({
+        clubId: club.id,
+        eventId: event.id,
+        registrationId: reg.id,
+        extensions,
+      });
       return NextResponse.json({
         billedLater: true,
         paymentMethod,
         status,
         amount: quote.finalPrice,
         registrationId: reg.id,
+        ...(ext.ok ? {} : { extensionError: ext.message, extensionCode: ext.code }),
       });
     }
 

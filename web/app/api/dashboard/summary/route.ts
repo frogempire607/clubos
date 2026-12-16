@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { EXCLUDE_VOID } from "@/lib/paymentSources";
 import { UNPAID_REGISTRATION_STATUSES } from "@/lib/eventPayments";
 import { countActiveMembers } from "@/lib/activeMembers";
+import { computeClubStatusCounts } from "@/lib/computedStatusCounts";
 
 // GET /api/dashboard/summary
 // Club-scoped owner/staff metrics for the customizable dashboard widgets.
@@ -27,6 +28,11 @@ export async function GET() {
   const [
     totalMembers,
     activeSummary,
+    // 2026-12-16 — the owner-approved roster-chip counts. Headline
+    // "activeMembers" is now statusCounts.active — same number the Members
+    // list shows — so staff never see two different "active" numbers on
+    // two different screens.
+    statusCounts,
     newMembers,
     revenueAgg,
     expenseAgg,
@@ -45,10 +51,12 @@ export async function GET() {
     pendingBookingsRaw,
   ] = await Promise.all([
     prisma.member.count({ where: { clubId, deletedAt: null } }),
-    // Distinct members holding a live subscription — NOT Member.status. The
-    // status said 42 on 2026-09-28 while 49 members held 53 live subscriptions
-    // (seven online signups still read PROSPECT). See lib/activeMembers.
+    // Subscription-truth: distinct members holding a live subscription row.
+    // Kept because the "activeMemberships" number (count of live subs) comes
+    // from here, and because it's useful cross-reference data (how far the
+    // stored labels drift from the money truth).
     countActiveMembers(clubId),
+    computeClubStatusCounts(clubId),
     prisma.member.count({ where: { clubId, deletedAt: null, joinedAt: { gte: monthStart } } }),
     prisma.transaction.aggregate({
       // Voided rows (e.g. reclassified external-reader records) never count.
@@ -132,8 +140,13 @@ export async function GET() {
   const revenue = Number(revenueAgg._sum.amount ?? 0);
   const expenses = Number(expenseAgg._sum.amount ?? 0);
 
-  const activeMembers = activeSummary.activeMembers;
+  // activeMembers = the Members-list Active chip count (computed status).
+  // activeMembershipsSubscriptionTruth kept beside it as a diagnostic — if
+  // the two diverge, a membership isn't booking/paying for one of the
+  // reasons that lib/billingDataRules documents.
+  const activeMembers = statusCounts.active;
   const activeMemberships = activeSummary.memberships;
+  const activeMembersSubscriptionTruth = activeSummary.activeMembers;
   const pendingPaymentsCount = pendingRegs.length;
   const pendingPaymentsTotal = pendingRegs.reduce(
     (s, r) => s + (r.amountDue ? Number(r.amountDue) : 0),
@@ -161,6 +174,10 @@ export async function GET() {
   return NextResponse.json({
     activeMembers,
     activeMemberships,
+    activeMembersSubscriptionTruth,
+    // 2026-12-16 — the full roster chip set, so any widget that wants to
+    // show "Trial" or "Past due" numbers reads from the same source.
+    statusCounts,
     totalMembers,
     newMembers,
     revenueMonth: revenue,
