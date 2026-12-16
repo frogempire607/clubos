@@ -15,6 +15,7 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { Lock, Pencil, RefreshCw } from "lucide-react";
 import { MemberAvatar, MembershipPill, AccountSetupCell, RoleChips } from "@/components/members/MemberTracks";
 
@@ -160,6 +161,33 @@ export const PROFILE_TABS = [
   { key: "notes", label: "Notes" },
 ] as const;
 
+/**
+ * Slice 3 (2026-12-16) — the redesigned tab set behind the Frog Empire flag.
+ *
+ *   Overview · Billing · Attendance · Family & access · Documents
+ *
+ * "Billing" is one tab that renders both memberships + payments bodies
+ * stacked (the page's `on()` helper does the mapping — see the profile
+ * page). The long-tail five tabs (Personal info, Messages, Bookings,
+ * Migration activity, Notes) move behind a "More ⌄" dropdown so they stay
+ * reachable but don't crowd the chrome.
+ */
+export const REDESIGN_PROFILE_TABS = [
+  { key: "overview", label: "Overview" },
+  { key: "billing", label: "Billing" },
+  { key: "attendance", label: "Attendance" },
+  { key: "family", label: "Family & access" },
+  { key: "documents", label: "Documents" },
+] as const;
+
+export const REDESIGN_MORE_TABS = [
+  { key: "personal", label: "Personal info" },
+  { key: "messages", label: "Messages" },
+  { key: "bookings", label: "Bookings" },
+  { key: "migration", label: "Migration activity" },
+  { key: "notes", label: "Notes" },
+] as const;
+
 export function ProfileTabs({
   active,
   counts,
@@ -209,6 +237,121 @@ export function ProfileTabs({
             </button>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Slice 3 — the redesigned tab bar. Five visible tabs + one "More ⌄"
+ * dropdown that opens over the long-tail tabs. Deep links to any of the
+ * dropdown tabs still land on them directly — the dropdown is UX chrome,
+ * not a URL layer.
+ *
+ * 2026-12-16: "More →" affordance at the trailing edge when the strip is
+ * narrower than its content. Slice 4 adds the actual sticky summary +
+ * the horizontal-scroll "more" chip on mobile; today the dropdown is the
+ * only way in on both widths, which is intentional for the first roll-out.
+ */
+export function RedesignedProfileTabs({
+  active,
+  counts,
+  problems,
+  onSelect,
+}: {
+  active: string;
+  counts?: Partial<Record<string, number>>;
+  problems?: string[];
+  onSelect: (key: string) => void;
+}) {
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreActive = (REDESIGN_MORE_TABS as readonly { key: string }[]).some((t) => t.key === active);
+  return (
+    <div role="tablist" className="-mx-4 overflow-x-auto border-b border-app-border px-4 md:mx-0 md:px-0">
+      <div className="flex min-w-max gap-1">
+        {REDESIGN_PROFILE_TABS.map((t) => {
+          const isActive = active === t.key;
+          const n = counts?.[t.key];
+          return (
+            <button
+              key={t.key}
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => onSelect(t.key)}
+              className={`relative inline-flex min-h-[44px] items-center whitespace-nowrap px-2.5 py-2.5 text-[13.5px] transition-colors md:min-h-0 ${
+                isActive ? "font-medium text-brand" : "text-text-muted hover:text-text-primary"
+              }`}
+            >
+              {t.label}
+              {n != null && <span className="ml-1 text-[12px] opacity-70">{n}</span>}
+              {problems?.includes(t.key) && (
+                <span
+                  aria-label="Needs attention"
+                  className="ml-1 inline-block h-1.5 w-1.5 rounded-full align-middle"
+                  style={{ background: "#DC2626" }}
+                />
+              )}
+              {isActive && <span className="absolute inset-x-0 -bottom-px h-0.5 bg-brand" />}
+            </button>
+          );
+        })}
+
+        {/* The More ⌄ pill. Opens over the long tail; closing on outside
+            click is handled by the backdrop overlay. */}
+        <div className="relative">
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen((v) => !v)}
+            className={`relative inline-flex min-h-[44px] items-center whitespace-nowrap px-2.5 py-2.5 text-[13.5px] transition-colors md:min-h-0 ${
+              moreActive ? "font-medium text-brand" : "text-text-muted hover:text-text-primary"
+            }`}
+          >
+            More
+            <svg aria-hidden className="ml-0.5 h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor">
+              <path fillRule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.06l3.71-3.83a.75.75 0 111.08 1.04l-4.25 4.38a.75.75 0 01-1.08 0L5.21 8.27a.75.75 0 01.02-1.06z" clipRule="evenodd"/>
+            </svg>
+            {moreActive && <span className="absolute inset-x-0 -bottom-px h-0.5 bg-brand" />}
+          </button>
+          {moreOpen && (
+            <>
+              <button
+                aria-hidden
+                tabIndex={-1}
+                onClick={() => setMoreOpen(false)}
+                className="fixed inset-0 z-40 cursor-default bg-transparent"
+              />
+              <div
+                role="menu"
+                className="absolute right-0 top-full z-50 mt-1 w-[200px] rounded-lg border border-app-border bg-surface p-1 shadow-lg"
+              >
+                {REDESIGN_MORE_TABS.map((t) => {
+                  const isActive = active === t.key;
+                  const hasProblem = problems?.includes(t.key);
+                  return (
+                    <button
+                      key={t.key}
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onSelect(t.key);
+                      }}
+                      className={`flex w-full min-h-[44px] items-center justify-between rounded-md px-2.5 py-2 text-left text-[13px] md:min-h-0 ${
+                        isActive ? "bg-app-bg text-text-primary font-medium" : "text-text-primary hover:bg-app-bg"
+                      }`}
+                    >
+                      <span>{t.label}</span>
+                      {hasProblem && (
+                        <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: "#DC2626" }} />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
