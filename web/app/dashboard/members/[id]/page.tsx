@@ -20,6 +20,7 @@ import {
   LockedBirthdayRow,
   OwnershipLegend,
   ProfileTabs,
+  RedesignedProfileTabs,
   type FamilyPerson,
   type ProfileTracks,
 } from "@/components/members/MemberProfileHeader";
@@ -28,6 +29,7 @@ import { MemberActionsMenu } from "@/components/members/MemberActionsMenu";
 import { MemberDocumentsCard } from "@/components/members/MemberDocumentsCard";
 import { PasswordResetDialog, type ResetState } from "@/components/members/PasswordResetDialog";
 import { NextActionBanner, NextActionButton } from "@/components/members/MemberTracks";
+import MemberIdCard from "@/components/members/MemberIdCard";
 import type { NextAction } from "@/lib/memberTracks";
 import { ArrowLeft, Pencil } from "lucide-react";
 import { feeBreakdown, passesAnyFee, type FeePolicy } from "@/lib/fees";
@@ -229,7 +231,17 @@ export default function MemberProfilePage({ params }: { params: { id: string } }
   // the profile still rendered the pre-4.5 layout and there was no way to edit
   // a member at all. Tab and drawer state live in the URL so a tab is
   // linkable and the ⋯ menu's "Edit member" (?edit=1) lands where it says.
-  const tab = search.get("tab") ?? "overview";
+  // 2026-12-16 — slice 2/3/4 live behind a flag. The ID card component
+  // probes /api/members/[id]/id-card and sets this when the response is
+  // 200. Starts false so the pre-redesign UI renders for every other club
+  // on first paint — there's no "flag unknown" layout to flicker through.
+  const [redesignOn, setRedesignOn] = useState(false);
+
+  const rawTab = search.get("tab") ?? "overview";
+  // Slice 3: deep links to `?tab=memberships` / `?tab=payments` collapse
+  // to the Billing tab when the redesign is on, so both bodies render
+  // stacked (Memberships + Payments). Nothing else in the URL changes.
+  const tab = redesignOn && (rawTab === "memberships" || rawTab === "payments") ? "billing" : rawTab;
   const setTab = useCallback(
     (key: string) => {
       const next = new URLSearchParams(search.toString());
@@ -646,8 +658,17 @@ export default function MemberProfilePage({ params }: { params: { id: string } }
   /**
    * Show a card on its own tab. Overview is its own curated layout (§1c) —
    * see the overview block below — so it no longer dumps every tab's cards.
+   *
+   * 2026-12-16 — when the redesign is on, the single "Billing" tab renders
+   * BOTH memberships + payments bodies stacked. `on("memberships")` and
+   * `on("payments")` therefore both return true when the Billing tab is
+   * active, matching the owner's "one Billing place" rule.
    */
-  const on = (key: string) => tab === key;
+  const on = (key: string) => {
+    if (tab === key) return true;
+    if (redesignOn && tab === "billing" && (key === "memberships" || key === "payments")) return true;
+    return false;
+  };
 
   // ── B6 — Overview summary figures ───────────────────────────────────────
   // Server counts when present; the capped record list is the fallback.
@@ -788,6 +809,15 @@ export default function MemberProfilePage({ params }: { params: { id: string } }
         </div>
       )}
 
+      {/* ── Slice 2 ID card (2026-12-16) ───────────────────────────────
+          Rendered above the existing header when the Frog Empire feature
+          flag is on. The /api/members/[id]/id-card endpoint returns 403
+          `{disabled:true}` elsewhere, and this component silently renders
+          nothing on that response. Everything below is untouched. */}
+      <div className="mt-3">
+        <MemberIdCard memberId={m.id} canBill={canBill} onFlagResolved={setRedesignOn} />
+      </div>
+
       {/* ── Identity header (4.5.3) ───────────────────────────────────────
           Renders the SAME derived tracks as the roster row. When the API's
           derivation fails it returns tracks:null, and this falls back to the
@@ -901,7 +931,16 @@ export default function MemberProfilePage({ params }: { params: { id: string } }
       </div>
 
       <div className="mt-5">
-        <ProfileTabs active={tab} onSelect={setTab} counts={tabCounts} problems={tabProblems} />
+        {redesignOn ? (
+          <RedesignedProfileTabs
+            active={tab}
+            onSelect={setTab}
+            counts={tabCounts}
+            problems={tabProblems}
+          />
+        ) : (
+          <ProfileTabs active={tab} onSelect={setTab} counts={tabCounts} problems={tabProblems} />
+        )}
       </div>
 
       {/* ── Overview (§1c) — two columns at 1.55fr / 1fr ─────────────────

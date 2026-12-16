@@ -165,6 +165,9 @@ export const GATED = [
   ["scripts/status-swap-tests.ts"],
   // 2026-12-16 — staff add-to-event spot picker + questions + Skip for now.
   ["scripts/staff-add-entries-tests.ts"],
+  // 2026-12-16 — slices 2/3/4 of the profile redesign behind the Frog
+  // Empire flag. See lib/memberIdCard + lib/memberProfileRedesignFlag.
+  ["scripts/member-profile-redesign-tests.ts", RENDER],
   ["scripts/member-ui-tests.ts", RENDER],
   ["scripts/member-duplicates-tests.ts"],
   ["scripts/member-deletion-tests.ts"],
