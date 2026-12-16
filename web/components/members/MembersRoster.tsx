@@ -79,7 +79,10 @@ export type RosterMember = {
   profileImageUrl: string | null;
   isMinor: boolean;
   email: string | null;
+  /** 2026-12-15 — the roster's own Phone column. */
+  phone: string | null;
   guardianEmail: string | null;
+  guardianPhone: string | null;
   lastSeenAt: string | null;
   balanceOwed: number | null;
   sourceLabel: string | null;
@@ -101,6 +104,14 @@ export type RosterMember = {
     };
   };
   nextAction: NextAction;
+  /** 2026-12-15 — the owner-approved computed status (Part A). */
+  computedStatus: {
+    status: "ACTIVE" | "TRIAL" | "PROSPECT" | "LEAD" | "FORMER" | "PAUSED" | null;
+    pastDue: boolean;
+    comp: boolean;
+  };
+  /** Membership plan ids this member currently holds (active or past-due). */
+  activePlanIds: string[];
   /** B6 — household key from lib/membersListB6.familyKeyFor; null = stands alone. */
   familyKey?: string | null;
   /** On the renewal queues: what each live membership will actually do. */
@@ -115,6 +126,19 @@ type Counts = {
   prospects: number;
   inactive: number;
   midMigration: number;
+};
+
+/** 2026-12-15 — the owner-approved computed-status chip counts. */
+type ComputedCounts = {
+  active: number;
+  trial: number;
+  prospect: number;
+  lead: number;
+  former: number;
+  paused: number;
+  parents: number;
+  activePastDue: number;
+  activeComp: number;
 };
 
 /** A per-user saved filter set (§1e). `filters` is the roster's own query string. */
@@ -142,6 +166,8 @@ type Payload = {
   members: RosterMember[];
   pagination: { total: number; page: number; pageSize: number; pages: number };
   counts: Counts | null;
+  /** 2026-12-15 — computed-status chip counts. Null at the capped scale. */
+  computedCounts?: ComputedCounts | null;
   countsCapped: boolean;
   /** Rows the roster deliberately never shows — see MemberListResult. */
   excluded?: { archived: number; historical: number };
@@ -150,13 +176,31 @@ type Payload = {
   facets?: { tags: string[]; genders: string[] };
 };
 
+// 2026-12-15 — three tabs, not six. Inactive/Prospects/Account-holders move
+// into the computed-status chip row (Former = the old Inactive) or a filter
+// chip. Everyone first because "show me the whole roster" is still the most
+// common entry — nothing moves silently when a staffer loads the page.
 const PERSON_TYPES: { key: string; label: string; countKey: keyof Counts }[] = [
   { key: "everyone", label: "Everyone", countKey: "everyone" },
   { key: "athletes", label: "Athletes", countKey: "athletes" },
   { key: "parents", label: "Parents", countKey: "parents" },
-  { key: "accountHolders", label: "Account holders", countKey: "accountHolders" },
-  { key: "prospects", label: "Prospects", countKey: "prospects" },
-  { key: "inactive", label: "Inactive", countKey: "inactive" },
+];
+
+/**
+ * 2026-12-15 — the owner-approved computed-status chip row. Five chips, in
+ * owner-preferred order; "Past due" and "Comp" narrow Active and are rendered
+ * BESIDE the chip row (not inside it) so staff see they're flags, not statuses.
+ */
+const STATUS_CHIPS: {
+  key: "ACTIVE" | "TRIAL" | "PROSPECT" | "LEAD" | "FORMER";
+  label: string;
+  countKey: keyof ComputedCounts;
+}[] = [
+  { key: "ACTIVE", label: "Active", countKey: "active" },
+  { key: "TRIAL", label: "Trial", countKey: "trial" },
+  { key: "PROSPECT", label: "Prospect", countKey: "prospect" },
+  { key: "LEAD", label: "Lead", countKey: "lead" },
+  { key: "FORMER", label: "Former", countKey: "former" },
 ];
 
 const MEMBERSHIP_FILTERS = [
@@ -276,13 +320,18 @@ export default function MembersRoster({
       search: params.get("search") ?? "",
       personType: params.get("personType") ?? "everyone",
       membership: params.get("membership") ?? "",
+      // 2026-12-15 — the computed-status chip and its two flags.
+      computedStatus: params.get("computedStatus") ?? "",
+      pastDueOnly: params.get("pastDueOnly") === "1",
+      compOnly: params.get("compOnly") === "1",
       // Every key here must also be in MEMBER_FILTER_PARAM_KEYS, and every key
       // THERE must be here — this list is what actually reaches the API, and a
       // param missing from it makes any link carrying it silently do nothing.
-      // `plan` (a membership plan id, from the plan card's member count),
-      // `tag` and `gender` were all readable server-side and unreachable from a
-      // URL for exactly that reason.
       plan: params.get("plan") ?? "",
+      // 2026-12-15 — multi-select plans. Stored as a CSV in `plans=a,b,c`.
+      plans: (params.get("plans") ?? "").split(",").filter(Boolean),
+      attendedClassId: params.get("attendedClassId") ?? "",
+      attendedWithinDays: params.get("attendedWithinDays") ?? "",
       tag: params.get("tag") ?? "",
       gender: params.get("gender") ?? "",
       // B6 — age range, custom field (`cf` id + `cfv` value), A–Z letter.
@@ -332,7 +381,22 @@ export default function MembersRoster({
     setLoading(true);
     setError(null);
     const sp = new URLSearchParams({ paginated: "1" });
-    for (const [k, v] of Object.entries(q)) if (v) sp.set(k, String(v));
+    for (const [k, v] of Object.entries(q)) {
+      if (v === null || v === "" || v === false) continue;
+      if (Array.isArray(v)) {
+        if (v.length === 0) continue;
+        // Multi-select params ride in as a CSV — the server's parse accepts
+        // that, and repeated getAll() keys would rebuild the URL object in
+        // every setQuery call below.
+        sp.set(k, v.join(","));
+        continue;
+      }
+      if (typeof v === "boolean") {
+        if (v) sp.set(k, "1");
+        continue;
+      }
+      sp.set(k, String(v));
+    }
     fetch(`/api/members?${sp.toString()}`)
       .then(async (r) => {
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Failed (${r.status})`);
@@ -637,6 +701,25 @@ export default function MembersRoster({
     [resolveIds, reload],
   );
 
+  // ── Plans + classes for the Filters panel (fetched once per mount) ─────
+  const [plansList, setPlansList] = useState<{ id: string; name: string }[]>([]);
+  const [classesList, setClassesList] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    fetch("/api/memberships")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((rows: Array<{ id: string; name: string }>) =>
+        setPlansList(rows.map((r) => ({ id: r.id, name: r.name }))),
+      )
+      .catch(() => {});
+    fetch("/api/classes")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((rows: { classes?: Array<{ id: string; name: string }> } | Array<{ id: string; name: string }>) => {
+        const arr = Array.isArray(rows) ? rows : rows.classes ?? [];
+        setClassesList(arr.map((r) => ({ id: r.id, name: r.name })));
+      })
+      .catch(() => {});
+  }, []);
+
   const activeFilterChips = useMemo(() => {
     // `clear` lets one chip remove several params (age is ageMin + ageMax).
     const chips: { key: string; label: string; clear?: Record<string, null> }[] = [];
@@ -644,6 +727,8 @@ export default function MembersRoster({
     if (q.personType !== "everyone") {
       chips.push({ key: "personType", label: PERSON_TYPES.find((p) => p.key === q.personType)?.label ?? q.personType });
     }
+    // 2026-12-15 — status chip and flags render chips of their own (no
+    // "Filtered by: Active" label; Active is the chip itself).
     if (q.membership) {
       chips.push({ key: "membership", label: MEMBERSHIP_FILTERS.find((m) => m.key === q.membership)?.label ?? q.membership });
     }
@@ -655,6 +740,22 @@ export default function MembersRoster({
     if (q.tag) chips.push({ key: "tag", label: `Tag: ${q.tag}` });
     if (q.gender) chips.push({ key: "gender", label: `Gender: ${q.gender}` });
     if (q.plan) chips.push({ key: "plan", label: "On a plan" });
+    if (q.plans.length > 0) {
+      const names = q.plans.map((id) => plansList.find((p) => p.id === id)?.name).filter(Boolean);
+      chips.push({
+        key: "plans",
+        label: `Plan: ${names.length > 2 ? `${names[0]} + ${names.length - 1} more` : names.join(", ") || "selected"}`,
+      });
+    }
+    if (q.attendedClassId) {
+      const name = classesList.find((c) => c.id === q.attendedClassId)?.name ?? "class";
+      const win = q.attendedWithinDays ? ` · last ${q.attendedWithinDays}d` : "";
+      chips.push({
+        key: "attendedClassId",
+        label: `Attended ${name}${win}`,
+        clear: { attendedClassId: null, attendedWithinDays: null },
+      });
+    }
     const aMin = q.ageMin ? Number(q.ageMin) : null;
     const aMax = q.ageMax ? Number(q.ageMax) : null;
     const al = ageLabel(Number.isFinite(aMin) ? aMin : null, Number.isFinite(aMax) ? aMax : null);
@@ -669,7 +770,7 @@ export default function MembersRoster({
     }
     if (q.letter) chips.push({ key: "letter", label: `Last name ${q.letter.toUpperCase()}…` });
     return chips;
-  }, [q, customFields]);
+  }, [q, customFields, plansList, classesList]);
 
   // B6 — a work-queue card (or the Not invited / Invited setup filter) arms the
   // matching bulk action: it becomes the bar's primary button.
@@ -757,7 +858,11 @@ export default function MembersRoster({
           </div>
         </td>
         <td className="py-3 pr-3">
-          <MembershipPill {...m.tracks.membership} />
+          <PhoneCell phone={phoneFor(m)} />
+        </td>
+        <td className="py-3 pr-3">
+          <StatusPill cs={m.computedStatus} />
+          <div className="mt-0.5 text-[12px] text-text-muted">{m.tracks.membership.detail ?? ""}</div>
           {(m.renewalLines ?? []).map((l, i) => <div key={i} className="mt-0.5 text-[12px] text-text-muted">{l}</div>)}
         </td>
         <td className="py-3 pr-3">
@@ -811,9 +916,15 @@ export default function MembersRoster({
               <RoleChips roles={m.tracks.role} max={2} />
             </div>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-              <MembershipPill {...m.tracks.membership} />
+              <StatusPill cs={m.computedStatus} />
               <AccountSetupCell {...m.tracks.accountSetup} showMeter={false} />
             </div>
+            {/* 2026-12-15 — phone is 1 tap to call from the mobile card. */}
+            {phoneFor(m) && (
+              <div className="mt-1">
+                <PhoneCell phone={phoneFor(m)} />
+              </div>
+            )}
             {(m.renewalLines ?? []).map((l, i) => <div key={i} className="mt-1 text-[12px] text-text-muted">{l}</div>)}
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <NextActionButton
@@ -956,17 +1067,29 @@ export default function MembersRoster({
         </div>
       )}
 
-      <WorkQueueStrip
-        queueCounts={queueCounts}
+      {/* 2026-12-15 — the top cards shrink to three (Julian's Part A spec:
+          renewing/ending this week, past due, possible duplicates) and any
+          card at 0 is hidden entirely. The old six-card strip lived here. */}
+      <TopCards
+        renewingSoon={queueCounts?.renewingSoon ?? null}
+        duplicates={queueCounts?.duplicates ?? null}
+        pastDue={data?.computedCounts?.activePastDue ?? null}
         active={q.queue}
-        onPick={(k) => {
+        onPickQueue={(k) => {
           const turningOn = k !== q.queue;
           setQuery({ queue: turningOn ? k : null });
-          // B6 — the card arms its bulk action: select everyone the card
-          // counted (query-scoped, never the page) so the armed button is one
-          // deliberate click away. Nothing is sent until that click.
           if (turningOn && armedBulkAction(k)) setSelectAllMatching(true);
         }}
+        onPickPastDue={() => {
+          // Narrows Active — flip computedStatus to ACTIVE and turn on the
+          // Past due flag together, so the chip row and the cards agree.
+          const on = !q.pastDueOnly;
+          setQuery({
+            computedStatus: on ? "ACTIVE" : "",
+            pastDueOnly: on ? "1" : null,
+          });
+        }}
+        pastDueActive={q.pastDueOnly}
       />
 
       {/* Saved views. Hidden entirely until the staffer has saved one — an
@@ -1026,12 +1149,46 @@ export default function MembersRoster({
               })}
             </div>
 
+            {/* 2026-12-15 — the owner-approved computed-status chip row. One
+                chip selected at a time; the two flag chips (Past due, Comp)
+                only narrow Active and only appear when it makes sense. */}
+            <StatusChipRow
+              active={q.computedStatus}
+              counts={data?.computedCounts ?? null}
+              pastDueOnly={q.pastDueOnly}
+              compOnly={q.compOnly}
+              onPick={(key) => {
+                const turningOff = key === q.computedStatus;
+                setQuery({
+                  computedStatus: turningOff ? "" : key,
+                  // Flags only ever narrow Active; leaving them set on another
+                  // status would show an empty list and read as broken.
+                  pastDueOnly: null,
+                  compOnly: null,
+                });
+              }}
+              onPickPastDue={() =>
+                setQuery({
+                  computedStatus: q.pastDueOnly ? q.computedStatus : "ACTIVE",
+                  pastDueOnly: q.pastDueOnly ? null : "1",
+                  compOnly: null,
+                })
+              }
+              onPickComp={() =>
+                setQuery({
+                  computedStatus: q.compOnly ? q.computedStatus : "ACTIVE",
+                  compOnly: q.compOnly ? null : "1",
+                  pastDueOnly: null,
+                })
+              }
+            />
+
             <label className="relative block w-full max-w-[300px]">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted" />
               <input
                 value={searchDraft}
                 onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="Name, email, phone, guardian, legacy ID"
+                placeholder="Name, email, phone, guardian, plan, legacy ID"
                 aria-label="Search members"
                 className="h-[34px] w-full rounded-lg border border-app-border bg-surface pl-8 pr-3 text-[13px] text-text-primary placeholder:text-text-muted focus:outline-none focus:ring-2 focus:ring-brand"
               />
@@ -1154,9 +1311,10 @@ export default function MembersRoster({
           </div>
         )}
 
-        {/* ── A–Z jump (B6) ───────────────────────────────────────────── */}
+        {/* 2026-12-15 — the A–Z jump bar was retired per Julian's Part A spec.
+            The `letter` URL param still parses for back-compat on old links,
+            so a bookmark like `?letter=S` still filters the roster. */}
         {sendResult && <SendResultPanel result={sendResult} onDismiss={() => setSendResult(null)} />}
-        <AZJump active={q.letter.toUpperCase()} onPick={(l) => setQuery({ letter: l })} />
 
         {/* ── Table (md+) ─────────────────────────────────────────────── */}
         {loading ? (
@@ -1187,6 +1345,9 @@ export default function MembersRoster({
                       />
                     </th>
                     <Th>Person</Th>
+                    {/* 2026-12-15 — Phone column: guardian for minors, member
+                        for adults; tap-to-call via tel: link on mobile. */}
+                    <Th width={150}>Phone</Th>
                     <Th width={190}>Membership</Th>
                     <Th width={210}>Account setup</Th>
                     <Th width={110} align="right">
@@ -1259,6 +1420,8 @@ export default function MembersRoster({
           q={q}
           facets={data?.facets ?? { tags: [], genders: [] }}
           customFields={customFields}
+          plansList={plansList}
+          classesList={classesList}
           onClose={() => setFiltersOpen(false)}
           onApply={(patch) => {
             setQuery(patch);
@@ -1392,6 +1555,308 @@ const QUEUE_LABELS: Record<string, string> = {
   paused: "Paused",
   endingSoon: "Membership ending soon",
 };
+
+/**
+ * 2026-12-15 — the phone shown on the roster.
+ *
+ * For minors (and adults with no own phone) we show the guardian's line,
+ * because that is the number the coach actually calls. Adults with their own
+ * phone keep their own.
+ */
+function phoneFor(m: RosterMember): string | null {
+  if (m.isMinor) return m.guardianPhone ?? m.phone ?? null;
+  return m.phone ?? m.guardianPhone ?? null;
+}
+
+function PhoneCell({ phone }: { phone: string | null }) {
+  if (!phone) return <span className="text-[12.5px] text-text-muted">—</span>;
+  const tel = `tel:${phone.replace(/[^\d+]/g, "")}`;
+  return (
+    <a
+      href={tel}
+      className="text-[12.5px] tabular-nums text-text-primary hover:text-brand"
+      aria-label={`Call ${phone}`}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {phone}
+    </a>
+  );
+}
+
+/**
+ * The owner-approved computed-status pill (Active / Trial / Prospect / Lead /
+ * Former / Paused). Past-due and Comp narrow Active and appear as inline
+ * pill-suffix dots so staff see they're flags on the status, not separate.
+ *
+ * The parents-filter null case is deliberately NOT rendered — those rows are
+ * filtered by the Parents tab, never shown as "no status" in the pill column.
+ */
+function StatusPill({
+  cs,
+}: {
+  cs: {
+    status: "ACTIVE" | "TRIAL" | "PROSPECT" | "LEAD" | "FORMER" | "PAUSED" | null;
+    pastDue: boolean;
+    comp: boolean;
+  };
+}) {
+  if (!cs.status) {
+    return <span className="text-[12.5px] text-text-muted">Parent</span>;
+  }
+  const color = STATUS_PILL_COLOR[cs.status];
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+      <span
+        className="inline-flex items-center rounded-full px-2 py-0.5 text-[12px] font-medium"
+        style={{ background: color.bg, color: color.fg }}
+      >
+        {STATUS_PILL_LABEL[cs.status]}
+      </span>
+      {cs.pastDue && (
+        <span
+          className="inline-flex items-center rounded-full px-1.5 py-0.5 text-[12px] font-medium"
+          style={{ background: "var(--color-warn-surface)", color: "var(--color-warn-text)" }}
+          title="The latest card charge failed; the subscription is still live."
+        >
+          Past due
+        </span>
+      )}
+      {cs.comp && (
+        <span
+          className="inline-flex items-center rounded-full px-1.5 py-0.5 text-[12px] font-medium"
+          style={{ background: "var(--color-info-surface)", color: "var(--color-info-text)" }}
+          title="Deliberate $0 comp — the owner granted this membership."
+        >
+          Comp
+        </span>
+      )}
+    </span>
+  );
+}
+
+const STATUS_PILL_LABEL: Record<
+  "ACTIVE" | "TRIAL" | "PROSPECT" | "LEAD" | "FORMER" | "PAUSED",
+  string
+> = {
+  ACTIVE: "Active",
+  TRIAL: "Trial",
+  PROSPECT: "Prospect",
+  LEAD: "Lead",
+  FORMER: "Former",
+  PAUSED: "Paused",
+};
+
+const STATUS_PILL_COLOR: Record<
+  "ACTIVE" | "TRIAL" | "PROSPECT" | "LEAD" | "FORMER" | "PAUSED",
+  { bg: string; fg: string }
+> = {
+  ACTIVE: { bg: "var(--color-success-surface)", fg: "var(--color-success-text)" },
+  TRIAL: { bg: "var(--color-info-surface)", fg: "var(--color-info-text)" },
+  PROSPECT: { bg: "var(--color-chip-surface)", fg: "var(--color-text-primary)" },
+  LEAD: { bg: "var(--color-chip-surface)", fg: "var(--color-text-muted)" },
+  FORMER: { bg: "var(--color-chip-surface)", fg: "var(--color-text-muted)" },
+  PAUSED: { bg: "var(--color-warn-surface)", fg: "var(--color-warn-text)" },
+};
+
+/**
+ * 2026-12-15 — the owner-approved computed-status chip row. One chip selected
+ * at a time; two flag chips (Past due, Comp) only appear when they'd narrow
+ * something (count > 0) and only ever stack on top of Active.
+ */
+function StatusChipRow({
+  active,
+  counts,
+  pastDueOnly,
+  compOnly,
+  onPick,
+  onPickPastDue,
+  onPickComp,
+}: {
+  active: string;
+  counts: ComputedCounts | null;
+  pastDueOnly: boolean;
+  compOnly: boolean;
+  onPick: (key: string) => void;
+  onPickPastDue: () => void;
+  onPickComp: () => void;
+}) {
+  return (
+    <div
+      role="tablist"
+      aria-label="Status"
+      className="-mx-1 flex flex-wrap items-center gap-1 rounded-lg bg-app-bg p-[3px] sm:mx-0"
+    >
+      {STATUS_CHIPS.map((c) => {
+        const on = active === c.key;
+        const n = counts ? counts[c.countKey] : null;
+        return (
+          <button
+            key={c.key}
+            role="tab"
+            aria-selected={on}
+            onClick={() => onPick(c.key)}
+            className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[12.5px] transition-colors lg:min-h-0 ${
+              on ? "bg-surface font-medium text-text-primary shadow-sm" : "text-text-muted hover:text-text-primary"
+            }`}
+          >
+            {c.label}
+            {n !== null && <span className="ml-1 tabular-nums opacity-70">{n.toLocaleString()}</span>}
+          </button>
+        );
+      })}
+
+      {/* 2026-12-15 — the two flag narrows. Rendered beside, not inside, so
+          staff see they modify Active rather than being statuses themselves.
+          Hidden entirely when the club has zero of them. */}
+      {counts && counts.activePastDue > 0 && (
+        <button
+          onClick={onPickPastDue}
+          aria-pressed={pastDueOnly}
+          className={`ml-2 min-h-[44px] rounded-md px-2.5 py-1.5 text-[12.5px] transition-colors lg:min-h-0 ${
+            pastDueOnly
+              ? "font-medium"
+              : "text-text-muted hover:text-text-primary"
+          }`}
+          style={
+            pastDueOnly
+              ? { background: "var(--color-warn-surface)", color: "var(--color-warn-text)" }
+              : undefined
+          }
+        >
+          Past due <span className="tabular-nums opacity-70">{counts.activePastDue.toLocaleString()}</span>
+        </button>
+      )}
+      {counts && counts.activeComp > 0 && (
+        <button
+          onClick={onPickComp}
+          aria-pressed={compOnly}
+          className={`min-h-[44px] rounded-md px-2.5 py-1.5 text-[12.5px] transition-colors lg:min-h-0 ${
+            compOnly ? "font-medium" : "text-text-muted hover:text-text-primary"
+          }`}
+          style={
+            compOnly
+              ? { background: "var(--color-info-surface)", color: "var(--color-info-text)" }
+              : undefined
+          }
+        >
+          Comp ($0) <span className="tabular-nums opacity-70">{counts.activeComp.toLocaleString()}</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 2026-12-15 — the simplified top cards. Three deliberate ones (renewing or
+ * ending this week · past due · possible duplicates). Any card at 0 is
+ * hidden entirely — the strip is a to-do list, not a scoreboard, and a card
+ * reading "0" is noise.
+ */
+function TopCards({
+  renewingSoon,
+  duplicates,
+  pastDue,
+  active,
+  onPickQueue,
+  onPickPastDue,
+  pastDueActive,
+}: {
+  renewingSoon: number | null;
+  duplicates: number | null;
+  pastDue: number | null;
+  active: string;
+  onPickQueue: (key: string) => void;
+  onPickPastDue: () => void;
+  pastDueActive: boolean;
+}) {
+  const cards: {
+    key: string;
+    n: number | null;
+    label: string;
+    action: string;
+    accent: string;
+    kind: "queue" | "link" | "pastDue";
+    isActive: boolean;
+    href?: string;
+  }[] = [];
+  if (renewingSoon && renewingSoon > 0) {
+    cards.push({
+      key: "renewingSoon",
+      n: renewingSoon,
+      label: "renewing or ending this week",
+      action: "Confirm payment is set →",
+      accent: "#15803D",
+      kind: "queue",
+      isActive: active === "renewingSoon",
+    });
+  }
+  if (pastDue && pastDue > 0) {
+    cards.push({
+      key: "pastDue",
+      n: pastDue,
+      label: "past due",
+      action: "Reach out →",
+      accent: "var(--color-warn-text)",
+      kind: "pastDue",
+      isActive: pastDueActive,
+    });
+  }
+  if (duplicates && duplicates > 0) {
+    cards.push({
+      key: "duplicates",
+      n: duplicates,
+      label: "possible duplicates",
+      action: "Review duplicates →",
+      accent: "var(--color-brand)",
+      kind: "link",
+      isActive: false,
+      href: "/dashboard/members/duplicates",
+    });
+  }
+  // Every card at 0, or capped counts: render nothing — don't leave the gap.
+  if (cards.length === 0) return null;
+  return (
+    <div
+      aria-label="Needs you"
+      className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 sm:-mx-6 sm:px-6 md:mx-0 md:grid md:snap-none md:grid-cols-3 md:overflow-visible md:px-0 md:pb-0"
+    >
+      {cards.map((c) => {
+        const body = (
+          <>
+            <div className="text-[22px] font-semibold leading-none tabular-nums text-text-primary">
+              {c.n!.toLocaleString()}
+            </div>
+            <div className="mt-1 text-[12.5px] text-text-primary">{c.label}</div>
+            <div className="mt-1 text-[12px] font-medium" style={{ color: "var(--color-prospect-text)" }}>
+              {c.action}
+            </div>
+          </>
+        );
+        const cls = `min-h-[44px] w-[calc(80%-6px)] shrink-0 snap-start rounded-[10px] border bg-surface px-[15px] py-[13px] text-left transition-colors hover:bg-app-bg md:w-auto ${
+          c.isActive ? "ring-2 ring-brand" : ""
+        }`;
+        const style = { borderColor: "var(--color-border)", borderLeft: `3px solid ${c.accent}` };
+        if (c.kind === "link") {
+          return (
+            <Link key={c.key} href={c.href!} className={cls} style={style}>
+              {body}
+            </Link>
+          );
+        }
+        return (
+          <button
+            key={c.key}
+            onClick={c.kind === "pastDue" ? onPickPastDue : () => onPickQueue(c.key)}
+            className={cls}
+            style={style}
+          >
+            {body}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 function Th({
   children,
@@ -1667,6 +2132,8 @@ function FiltersSheet({
   q,
   facets,
   customFields,
+  plansList,
+  classesList,
   onClose,
   onApply,
 }: {
@@ -1679,9 +2146,14 @@ function FiltersSheet({
     ageMax: string;
     cf: string;
     cfv: string;
+    plans: string[];
+    attendedClassId: string;
+    attendedWithinDays: string;
   };
   facets: { tags: string[]; genders: string[] };
   customFields: CustomField[];
+  plansList: { id: string; name: string }[];
+  classesList: { id: string; name: string }[];
   onClose: () => void;
   onApply: (patch: Record<string, string | null>) => void;
 }) {
@@ -1693,6 +2165,10 @@ function FiltersSheet({
   const [ageMax, setAgeMax] = useState(q.ageMax);
   const [cf, setCf] = useState(q.cf);
   const [cfv, setCfv] = useState(q.cfv);
+  // 2026-12-15 — new Part A filters.
+  const [plans, setPlans] = useState<string[]>(q.plans);
+  const [attendedClassId, setAttendedClassId] = useState(q.attendedClassId);
+  const [attendedWithinDays, setAttendedWithinDays] = useState(q.attendedWithinDays);
 
   useEscapeToClose(onClose);
 
@@ -1722,6 +2198,9 @@ function FiltersSheet({
     ageMax: null,
     cf: null,
     cfv: null,
+    plans: null,
+    attendedClassId: null,
+    attendedWithinDays: null,
   };
 
   return (
@@ -1739,6 +2218,73 @@ function FiltersSheet({
 
         <FilterGroup label="Membership" value={membership} onChange={setMembership} options={MEMBERSHIP_FILTERS} />
         <FilterGroup label="Account setup" value={setupState} onChange={setSetupState} options={SETUP_FILTERS} />
+
+        {/* 2026-12-15 — plan multi-select. Scrolls when many plans; empty list
+            when the club has none. */}
+        {plansList.length > 0 && (
+          <div className="mb-4">
+            <div className="mb-1.5 text-[12px] font-medium text-text-primary">Membership plan</div>
+            <div className="flex max-h-48 flex-col gap-1 overflow-y-auto rounded-lg border border-app-border bg-surface p-1.5">
+              {plansList.map((p) => {
+                const on = plans.includes(p.id);
+                return (
+                  <label
+                    key={p.id}
+                    className="flex min-h-[32px] cursor-pointer items-center gap-2 rounded px-2 py-1 text-[13px] text-text-primary hover:bg-app-bg"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      onChange={() =>
+                        setPlans(on ? plans.filter((x) => x !== p.id) : [...plans, p.id])
+                      }
+                    />
+                    <span className="truncate">{p.name}</span>
+                  </label>
+                );
+              })}
+            </div>
+            <p className="mt-1 text-[12px] text-text-muted">A member on any of the picked plans survives.</p>
+          </div>
+        )}
+
+        {/* 2026-12-15 — class-attended filter. The window defaults to the
+            last 30 days (the most common "did they show up recently" question);
+            "Any time" is still available. */}
+        {classesList.length > 0 && (
+          <div className="mb-4">
+            <label htmlFor="filter-attended-class" className="mb-1.5 block text-[12px] font-medium text-text-primary">
+              Class attended
+            </label>
+            <select
+              id="filter-attended-class"
+              value={attendedClassId}
+              onChange={(e) => setAttendedClassId(e.target.value)}
+              className={inputCls}
+            >
+              <option value="">Any class</option>
+              {classesList.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            {attendedClassId && (
+              <select
+                value={attendedWithinDays}
+                onChange={(e) => setAttendedWithinDays(e.target.value)}
+                aria-label="Attendance window"
+                className={`${inputCls} mt-2`}
+              >
+                <option value="">Any time</option>
+                <option value="7">Last 7 days</option>
+                <option value="30">Last 30 days</option>
+                <option value="90">Last 90 days</option>
+                <option value="180">Last 180 days</option>
+              </select>
+            )}
+          </div>
+        )}
 
         <div className="mb-4">
           <label htmlFor="filter-tag" className="mb-1.5 block text-[12px] font-medium text-text-primary">
@@ -1881,6 +2427,10 @@ function FiltersSheet({
                 ageMax: ageMax.trim() || null,
                 cf: cf || null,
                 cfv: cf && cfv.trim() ? cfv.trim() : null,
+                plans: plans.length > 0 ? plans.join(",") : null,
+                attendedClassId: attendedClassId || null,
+                attendedWithinDays:
+                  attendedClassId && attendedWithinDays ? attendedWithinDays : null,
               })
             }
             className="min-h-[44px] flex-1 rounded-lg bg-brand text-sm font-medium text-white"
@@ -1897,6 +2447,9 @@ function FiltersSheet({
               setAgeMax("");
               setCf("");
               setCfv("");
+              setPlans([]);
+              setAttendedClassId("");
+              setAttendedWithinDays("");
               onApply(clearAll);
             }}
             className="min-h-[44px] rounded-lg border border-app-border px-4 text-sm text-text-primary"

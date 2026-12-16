@@ -446,6 +446,9 @@ export async function sendBookingConfirmationEmail({
   refundPolicy,
   portalUrl,
   clock,
+  // 2026-12-15 — when the same guardian has other kids in the same event, the
+  // email names them. Includes the just-registered athlete.
+  allAthleteNames,
 }: {
   to: string;
   firstName: string;
@@ -461,18 +464,24 @@ export async function sendBookingConfirmationEmail({
   portalUrl: string;
   /** Which kind of time `startsAt` is. Required: see lib/emailTime.ts. */
   clock: EmailClock;
+  /** When present, the email names every athlete in this family who is
+   *  currently registered in this event (siblings included). */
+  allAthleteNames?: string[];
 }) {
   const fmtDate = emailDate(startsAt, clock);
   const fmtTime = emailTimeRange(startsAt, endsAt, clock);
   const endTime = "";
+  const athletes = (allAthleteNames ?? []).filter((n) => n && n.trim().length > 0);
 
   await sendEmail({
     to,
     subject: `Booking confirmed: ${eventName}`,
     html: baseLayout(`
-      <h2 style="color:#1c1917;margin:0 0 8px">You're confirmed, ${firstName}!</h2>
+      <h2 style="color:#1c1917;margin:0 0 8px">${athletes.length > 1 ? "You're all confirmed!" : `You're confirmed, ${firstName}!`}</h2>
       <p style="color:#57534e;line-height:1.6;margin:0 0 16px">
-        Your spot at <strong>${eventName}</strong> with ${clubName} is locked in.
+        ${athletes.length > 1
+          ? `Spots at <strong>${eventName}</strong> with ${clubName} are locked in for <strong>${athletes.join("</strong> and <strong>")}</strong>.`
+          : `Your spot at <strong>${eventName}</strong> with ${clubName} is locked in.`}
       </p>
       <div style="background:#F5F3EE;border-radius:8px;padding:16px;margin:0 0 16px">
         <p style="color:#1c1917;margin:0 0 4px;font-weight:600">${eventName}</p>

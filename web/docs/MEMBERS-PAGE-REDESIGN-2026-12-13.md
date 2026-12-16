@@ -2,7 +2,39 @@
 
 _Written 2026-12-13. Audit of `/dashboard/members` list + the member profile at `/dashboard/members/[id]`._
 
-**Status:** plan, not code. Julian reads, pushes back, then Claude builds in slices.
+**Status:** approved 2026-12-15, mid-build. Decisions below are now the decisions,
+not open questions. Part A — computed statuses + the simpler list — shipped
+in commit `454ca03`. Profile slices come next, behind a feature flag.
+
+## 0. Decisions (2026-12-15, Julian)
+
+The four open questions in §9 are now answered. Every one is reflected in the
+build plan in §7 — read §7 for what actually gets built.
+
+1. **Slice 0 — mockups first, and they show the Part A world.**  The static
+   HTML mockups still come before any component change; they render against the
+   computed statuses (Active / Trial / Prospect / Lead / Former + Past due +
+   Comp flags), the simplified three tabs (Athletes / Parents / Everyone), the
+   plan multi-select and the class-attended filter. Everything Part A shipped.
+2. **Profile slices go behind a feature flag, on for Frog Empire only.** The
+   ID card, the tab consolidation, and the mobile sticky summary all land
+   behind the same flag; Frog Empire gets them first and we watch for a week
+   before flipping it on for every club. The list surface does NOT re-use the
+   flag — Part A is already live to everyone.
+3. **"Email family" is on the profile, not on every roster row.**  The ID
+   card gets the button; the roster stays row-light. Bulk email at the roster
+   level keeps working exactly as today.
+4. **Sibling chips switch profiles.**  One tap replaces the currently-viewed
+   kid with the sibling. Browser back returns to the previous kid naturally —
+   no custom drawer or tab stack to keep in sync with the page's own state.
+5. **"Check in to today's class" is a profile button.**  Only shown when the
+   athlete has an eligible class today (same day in the CLUB's timezone, class
+   in the roster or open to drop-in). Hidden otherwise so it never reads as
+   "check in to … what?".
+6. **Skip slice 1 (list changes).**  Part A already landed the phone column,
+   the three-tab segmented control, the status chips and the plan/class
+   filters. The slice-1 steps in the original §7 are now redundant and should
+   not be built.
 
 ## 1. The problems, ranked
 
@@ -147,12 +179,33 @@ _(The mockups are a slice-1 deliverable — I write them as part of the first PR
 
 Each slice is one PR, mergeable on its own. Permission gates and the Don't-break list in §8 are preserved end-to-end. **No migration is required for any slice.**
 
-- **Slice 0 — mockups and sign-off.** Two throwaway HTML pages, Julian walks through them, feedback loop before any component changes.
-- **Slice 1 — list: phone column, primary Email button, filter chips.** Adds phone to the roster response (already loaded from DB on the detail page; the list fetch already selects it for guardianPhone). Mobile card gains phone row; desktop gains Phone column. "Email family" button on each row + card. Six person tabs collapse to three segmented buttons + filter chips. **Risk: touches `MembersRoster.tsx` (1500-line file).** Will land behind a feature flag off by default; we'll flip on for Frog Empire first and watch for a week. Test: snapshot the roster payload shape; pin the new Phone column exists and the chip filters round-trip through the URL.
-- **Slice 2 — profile ID card.** New `MemberIdCard.tsx` component rendered above today's tab strip. Reads from the existing `/api/members/[id]` payload — guardian info, readiness flags, family. Three CTAs call the three existing endpoints already behind buttons elsewhere on the page. **No tab removal yet.** Users get the ID card as an addition, not a swap. Test: readiness flags pin against the resolvers that compute them (card presence / waiver expiry / email verified); the three CTAs preserve the existing permission gates.
-- **Slice 3 — tab consolidation.** Merge Memberships + Payments → Billing; move Personal info, Messages, Bookings, Migration activity, Notes → `More ⌄`. Everything stays accessible — just reorganised. **Feature flag.** Test: every URL-level deep link into any tab still resolves (`/members/[id]?tab=payments` → Billing with the history section open).
-- **Slice 4 — mobile sticky summary + overflow chip.** The header collapses to a sticky summary on scroll; the tab strip gets a trailing "More →" chip when it overflows at narrow widths. Test: no-text-under-12px guard (already in the build), plus a render test pinning the summary stays sticky to the viewport top.
-- **Slice 5 — flip the flag on for every club.** Release notes, docs, remove the flag.
+- **Slice 0 — mockups and sign-off.** Two throwaway HTML pages at `dev-only/`
+  (not committed, not merged), rendered against the Part A world: computed
+  statuses on every row, the simplified three tabs, the plan multi-select, the
+  class-attended filter, the three top cards. Julian walks through them before
+  any profile component changes. **Replaces the old slice-0.** When happy,
+  slice 2 starts.
+- **Slice 1 — DONE.** Covered by Part A (`454ca03`). Phone column, status
+  chips, plan + class filters, tab trim, top cards, A–Z jump retirement.
+- **Slice 2 — profile ID card. Feature flag on for Frog Empire only.** New
+  `MemberIdCard.tsx` rendered above today's tab strip. Reads from
+  `/api/members/[id]`. CTAs: **Email family · Check in to today's class ·
+  Assign** (Email family lives HERE, not on every roster row). The
+  "Check in" button fetches the day's eligible classes on open and is hidden
+  entirely when the answer is none. Sibling chips tap-swap profiles via
+  `<Link>`; browser back returns naturally. **No tab removal yet.**
+  Test: readiness flags pin against the resolvers that compute them; the
+  three CTAs preserve server-side permission gates (no client-side-only
+  unlock); the flag parses from a club allowlist, not localStorage.
+- **Slice 3 — tab consolidation. Same flag.** Merge Memberships + Payments
+  → Billing; move Personal info, Messages, Bookings, Migration activity,
+  Notes → `More ⌄`. Deep links keep working
+  (`/members/[id]?tab=payments` → Billing with the history section open).
+- **Slice 4 — mobile sticky summary + overflow chip. Same flag.** Header
+  collapses to a sticky summary on scroll; tab strip gets a trailing "More →"
+  chip when it overflows. No-text-under-12px guard runs on the output.
+- **Slice 5 — flip the flag on for every club.** Release notes, remove the
+  flag, retire dead paths.
 
 Each slice gets a test. The ID-card-readiness slice gets the most tests because it's new UI showing status derived from four different sources.
 
@@ -169,11 +222,18 @@ Lifted from the audit — these are the invariants a redesign must preserve:
 7. **Family grouping on the roster.** "+3 siblings" is a relabel, not a de-dup. Every sibling row is still reachable from the list.
 8. **Custom intake form fields.** Shown on Personal info (in `More`) unchanged. Club-specific data is not lost.
 
-## 9. What I need from Julian before slice 1
+## 9. What I need from Julian — ANSWERED 2026-12-15
 
-- "Yes, land slice 0 mockups by <date>" or "no, redo the ID card to look like <reference>."
-- Is the "**Email family**" button on each row OK, or should it stay roster-bulk-only? (Argument for: one-tap from the profile closes a real gap. Argument against: every row sprouting a button inflates the list on mobile.)
-- Do you want sibling chips to _switch profiles_ or _open a new tab / drawer_? Swap is simpler; drawer preserves back-navigation.
-- Is "**Check in to today's class**" a profile button, or is the current ⋯ menu entry fine? Only one is worth building — the new button means another server round-trip to find today's eligible class(es).
+All four of these are decided (see §0). Keeping the original wording as an
+audit trail of what was open before the owner call.
 
-Everything else is my call; this plan stands until approved.
+- ~~"Yes, land slice 0 mockups by <date>" or "no, redo the ID card to look like <reference>."~~
+  **Yes.** And slice 0 shows the Part A world (computed statuses, simplified list).
+- ~~Is the "**Email family**" button on each row OK, or should it stay roster-bulk-only?~~
+  **Profile only.** Rosters stay row-light.
+- ~~Do you want sibling chips to _switch profiles_ or _open a new tab / drawer_?~~
+  **Switch profiles.** Browser back is the way back.
+- ~~Is "**Check in to today's class**" a profile button, or is the current ⋯ menu entry fine?~~
+  **Profile button, but only when there IS a class today.**
+
+Slice 1 is retired — Part A shipped it in `454ca03`.

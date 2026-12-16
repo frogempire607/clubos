@@ -42,6 +42,10 @@ import {
   type NextAction,
   type RoleChip,
 } from "@/lib/memberTracks";
+import {
+  computeMemberStatus,
+  type ComputedStatusResult,
+} from "@/lib/computedMemberStatus";
 import { GUARDIAN_LINK_STATUS } from "@/lib/familyAccess";
 
 /**
@@ -61,6 +65,10 @@ export const MEMBER_TRACK_SELECT = Prisma.validator<Prisma.MemberSelect>()({
   phone: true,
   guardianEmail: true,
   guardianName: true,
+  // 2026-12-15 — the roster now shows a Phone column (guardian for minors,
+  // member for adults) so a coach can tap-to-call without opening the profile.
+  // The column was in the DB all along but was never selected for the list.
+  guardianPhone: true,
   userId: true,
   profileImageUrl: true,
   joinedAt: true,
@@ -100,6 +108,10 @@ export const MEMBER_TRACK_SELECT = Prisma.validator<Prisma.MemberSelect>()({
       canceledAt: true,
       endDate: true,
       payerUserId: true,
+      // 2026-12-15 — needed by the plan-multi-select filter: a member who holds
+      // this plan's subscription survives the filter. (We never read
+      // Member.membershipId for "who's on this plan" — see onPlanWhere.)
+      membershipId: true,
       // Needed by countsAsMembership — see lib/memberTracks. Without these the
       // roster's derived track and the stored Member.status answer the same
       // question differently.
@@ -274,7 +286,11 @@ export type SerializedMember = {
   profileImageUrl: string | null;
   isMinor: boolean;
   email: string | null;
+  /** The member's own phone (adults). Null for most minors. */
+  phone: string | null;
   guardianEmail: string | null;
+  /** 2026-12-15 — new column on the roster: guardian's phone, tap-to-call. */
+  guardianPhone: string | null;
   lastSeenAt: Date | null;
   balanceOwed: number | null;
   /** Owner-typed label for where this person was imported from. Never a literal. */
@@ -282,6 +298,19 @@ export type SerializedMember = {
   importedAt: Date | null;
   tracks: SerializedMemberTracks;
   nextAction: NextAction;
+  /**
+   * 2026-12-15 — the owner-approved computed status (see lib/computedMemberStatus).
+   * Coexists with `tracks.membership` deliberately: that field still drives the
+   * existing migration surfaces (Pending · not charged, Lead, etc.). The roster
+   * chips, counts and audiences READ this instead.
+   */
+  computedStatus: ComputedStatusResult;
+  /**
+   * Membership plan ids this member currently HOLDS — active or past_due subs
+   * that pass the countsAsMembership rule. Powers the plan multi-select filter.
+   * Empty list = not currently on any plan.
+   */
+  activePlanIds: string[];
 };
 
 import { MEMBERSHIP_LABELS, SETUP_DOT, type MembershipTrack, type SetupTrack } from "@/lib/memberTracks";
@@ -303,6 +332,24 @@ export function serializeMemberForList(row: MemberTrackRow, ctx: MemberTrackCont
 
   const membership = membershipTrackFor(input, now) as MembershipTrack;
   const setup = setupTrackFor(input) as SetupTrack;
+  const computedStatus = computeMemberStatus(input, now);
+
+  // The plan ids that this member actually holds right now, per the same
+  // money-proof rule the chip reads. One list, one definition.
+  const activePlanIds = (row.subscriptions ?? [])
+    .filter((s) => {
+      if (!s.membershipId) return false;
+      if (s.status !== "active" && s.status !== "past_due") return false;
+      if (s.billingType === "MANUAL") return true;
+      const price = Number(s.price ?? 0);
+      if (price > 0) {
+        return ctx.paidStripeSubIds
+          ? !!(s.stripeSubscriptionId && ctx.paidStripeSubIds.has(s.stripeSubscriptionId))
+          : false;
+      }
+      return s.deliberateFree === true;
+    })
+    .map((s) => s.membershipId as string);
 
   return {
     id: row.id,
@@ -313,7 +360,9 @@ export function serializeMemberForList(row: MemberTrackRow, ctx: MemberTrackCont
     profileImageUrl: row.profileImageUrl ?? null,
     isMinor: row.isMinor,
     email: row.email ?? null,
+    phone: row.phone ?? null,
     guardianEmail: row.guardianEmail ?? null,
+    guardianPhone: row.guardianPhone ?? null,
     lastSeenAt: row.user?.lastLoginAt ?? null,
     balanceOwed: ctx.balanceByMember?.get(row.id) ?? null,
     sourceLabel: resolveSourceLabel({
@@ -336,6 +385,8 @@ export function serializeMemberForList(row: MemberTrackRow, ctx: MemberTrackCont
       },
     },
     nextAction: nextAction(input, now),
+    computedStatus,
+    activePlanIds,
   };
 }
 
@@ -373,6 +424,58 @@ export function countsFrom(serialized: SerializedMember[]): PersonTypeCounts {
     if (m.tracks.membership.track === "INACTIVE") c.inactive++;
     const meter = m.tracks.accountSetup.meter;
     if (meter.applicable && meter.step < meter.total) c.midMigration++;
+  }
+  return c;
+}
+
+/**
+ * 2026-12-15 — the chip counts the roster now shows.
+ *
+ * Shape matches lib/computedMemberStatus.ComputedStatusCounts — exported
+ * separately so the roster doesn't have to tally the full serialized list
+ * twice. One pass, two tallies.
+ */
+export type ComputedStatusChipCounts = {
+  active: number;
+  trial: number;
+  prospect: number;
+  lead: number;
+  former: number;
+  paused: number;
+  parents: number;
+  activePastDue: number;
+  activeComp: number;
+};
+
+export function computedCountsFrom(
+  serialized: SerializedMember[],
+): ComputedStatusChipCounts {
+  const c: ComputedStatusChipCounts = {
+    active: 0,
+    trial: 0,
+    prospect: 0,
+    lead: 0,
+    former: 0,
+    paused: 0,
+    parents: 0,
+    activePastDue: 0,
+    activeComp: 0,
+  };
+  for (const m of serialized) {
+    const r = m.computedStatus;
+    switch (r.status) {
+      case "ACTIVE":
+        c.active++;
+        if (r.pastDue) c.activePastDue++;
+        if (r.comp) c.activeComp++;
+        break;
+      case "TRIAL": c.trial++; break;
+      case "PROSPECT": c.prospect++; break;
+      case "LEAD": c.lead++; break;
+      case "FORMER": c.former++; break;
+      case "PAUSED": c.paused++; break;
+      case null: c.parents++; break;
+    }
   }
   return c;
 }
