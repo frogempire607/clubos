@@ -153,8 +153,8 @@ console.log("\nbuildMemberIdCardView — matching Paid-by and card:");
 
 console.log("\nredesign tabs (slice 3):");
 {
-  const topKeys = REDESIGN_PROFILE_TABS.map((t) => t.key);
-  const moreKeys = REDESIGN_MORE_TABS.map((t) => t.key);
+  const topKeys: string[] = REDESIGN_PROFILE_TABS.map((t) => t.key);
+  const moreKeys: string[] = REDESIGN_MORE_TABS.map((t) => t.key);
   check(
     "five visible tabs",
     topKeys.length === 5 && topKeys.join(",") === "overview,billing,attendance,family,documents",
