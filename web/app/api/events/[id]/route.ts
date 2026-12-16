@@ -14,6 +14,7 @@ import { normalizeRefundPolicy } from "@/lib/eventRefundPolicy";
 import { withEntryCounts } from "@/lib/eventRosterServer";
 import { reserveSlug } from "@/lib/eventShareLink";
 import { requirePermission, requirePermissionLive, requireStaff } from "@/lib/apiGuard";
+import { rosterForSignup } from "@/lib/eventRosterServer";
 import { setEventStaff, checkAssignmentChange, notifySelfRemoval } from "@/lib/staffAssignmentsServer";
 import { ASSIGNMENT_DENY_MESSAGE } from "@/lib/staffSelf";
 import { linkProblem, normalizeEventLinks } from "@/lib/eventLinks";
@@ -173,7 +174,13 @@ export async function GET(_: Request, context: { params: Promise<{ id: string }>
     },
   });
   if (!event) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  return NextResponse.json(event);
+
+  // 2026-12-16 — staff-add on AddAttendeeForm shows the spot picker next to
+  // the payment choice when the event has a roster. The shape is the same
+  // one the public signup page uses (no names, just openness), so the
+  // picker component can be reused unchanged.
+  const roster = await rosterForSignup(event.id, event.holdSpotDuringReview);
+  return NextResponse.json({ ...event, roster });
 }
 
 export async function PATCH(req: Request, context: { params: Promise<{ id: string }> }) {

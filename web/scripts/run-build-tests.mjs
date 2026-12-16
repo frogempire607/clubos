@@ -163,6 +163,8 @@ export const GATED = [
   // 2026-12-16 — the computed status reaches audiences, reports and the
   // dashboard summary. These tests pin that every caller tallies the same.
   ["scripts/status-swap-tests.ts"],
+  // 2026-12-16 — staff add-to-event spot picker + questions + Skip for now.
+  ["scripts/staff-add-entries-tests.ts"],
   ["scripts/member-ui-tests.ts", RENDER],
   ["scripts/member-duplicates-tests.ts"],
   ["scripts/member-deletion-tests.ts"],
